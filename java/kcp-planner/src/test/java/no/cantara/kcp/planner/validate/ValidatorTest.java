@@ -58,12 +58,40 @@ class ValidatorTest {
         assertTrue(messages.contains("missing 'intent' — intent is the primary navigation signal"));
         assertTrue(messages.contains("temporal window ends (2026-01-01) before it starts (2026-01-02)"));
         assertTrue(messages.contains("unknown access 'weird' (expected public/authenticated/restricted)"));
-        assertTrue(messages.stream().anyMatch(s -> s.startsWith("not_for 'questions about deploy tooling' contains the unit's own vocabulary (deploy)")));
+        assertTrue(messages.stream().anyMatch(s -> s.startsWith("not_for 'questions about deploy tooling' contains the unit's own vocabulary (deploy)"
+                + " — term matching will demote this unit against its most natural questions;")));
         assertTrue(messages.contains("url is not https — agents should fetch federation over TLS"));
         assertTrue(messages.contains("agent_identity.required without 'credential_hint' — agents cannot plan credential acquisition"));
 
         // There is at least one error → the manifest does not validate clean.
         assertFalse(findings.stream().noneMatch(f -> f.level().equals("error")));
+    }
+
+    @Test
+    void notForLintComparesExactTokensAndNamesTheStrictConsequence() {
+        Manifest m = ManifestParser.parse("""
+                kcp_version: "0.25"
+                project: t
+                version: 1.0.0
+                units:
+                  - id: a
+                    path: a.md
+                    intent: "deploy guide"
+                    audience: [agent]
+                    triggers: [deploy, release]
+                    not_for: ["redeployment schedules", "release notes"]
+                    not_for_strict: true
+                """, "test");
+        List<String> messages = Validator.validateManifest(m, null).stream()
+                .map(Finding::message).collect(Collectors.toList());
+
+        // "redeployment" merely contains "deploy" — a substring is not a token, so no finding.
+        assertFalse(messages.stream().anyMatch(s -> s.startsWith("not_for 'redeployment schedules'")));
+        // A whole-token hit is reported, and a strict unit is excluded rather than demoted.
+        assertTrue(messages.contains("not_for 'release notes' contains the unit's own vocabulary (release) — "
+                + "term matching will exclude this unit against its most natural questions; "
+                + "name the excluded topic in its own words (e.g. \"CCPA\", \"accounting\"), never as a negation of "
+                + "this unit's topic (\"non-X\", \"outside X\")"));
     }
 
     @Test

@@ -246,6 +246,10 @@ pub fn validate_manifest(manifest: &Manifest, base_dir: Option<&str>, today: &st
     f
 }
 
+/// A `not_for` entry written in the unit's own vocabulary can demote its most natural
+/// questions (or exclude them when `not_for_strict` is true). Compares the exact tokens
+/// the planner uses, so this warning cannot recreate substring false positives the
+/// runtime matcher avoids.
 fn validate_not_for(unit: &Unit, where_: &str, f: &mut Vec<Finding>) {
     if unit.not_for.is_empty() {
         return;
@@ -259,17 +263,19 @@ fn validate_not_for(unit: &Unit, where_: &str, f: &mut Vec<Finding>) {
             vocab.insert(t);
         }
     }
+    let effect = if unit.not_for_strict == Some(true) { "exclude" } else { "demote" };
     for nf in &unit.not_for {
-        let entry = nf.to_lowercase();
-        let mut hits: Vec<String> = vocab.iter().filter(|v| entry.contains(v.as_str())).cloned().collect();
+        let entry = terms(nf);
+        let mut hits: Vec<String> = vocab.iter().filter(|v| entry.contains(v)).cloned().collect();
         hits.sort();
         if !hits.is_empty() {
             f.push(Finding::warning(
                 where_,
                 format!(
-                    "not_for '{}' contains the unit's own vocabulary ({}) — term matching will gate this unit against its most natural questions; name the excluded topic in its own words (e.g. \"CCPA\", \"accounting\"), never as a negation of this unit's topic (\"non-X\", \"outside X\")",
+                    "not_for '{}' contains the unit's own vocabulary ({}) — term matching will {} this unit against its most natural questions; name the excluded topic in its own words (e.g. \"CCPA\", \"accounting\"), never as a negation of this unit's topic (\"non-X\", \"outside X\")",
                     nf,
-                    hits.join(", ")
+                    hits.join(", "),
+                    effect
                 ),
             ));
         }

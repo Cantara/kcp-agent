@@ -105,6 +105,9 @@ public final class TraceJson {
             co.put("method", u.cost().method());
             o.put("cost", co);
         }
+        if (u.caution() != null) {
+            o.put("caution", u.caution());
+        }
         if (u.actionScope() != null) {
             o.put("action_scope", PlanJson.actionScopeValue(u.actionScope()));
         }

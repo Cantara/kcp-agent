@@ -6,7 +6,7 @@
 use crate::budget::{fmt_tokens, money, unit_tokens};
 use crate::model::{ActionScope, Manifest, Unit};
 use crate::planner::{
-    fmt_num, plan, score_unit, selectable_successor, temporal_status, terms, AgentCapabilities, AgentPlan, PaymentPlan, PlanOptions, TemporalStatus,
+    evaluate_routing, fmt_num, plan, selectable_successor, temporal_status, terms, AgentCapabilities, AgentPlan, PaymentPlan, PlanOptions, PlannedUnit, TemporalStatus,
 };
 use crate::budget::plan_payment;
 use serde::{Deserialize, Serialize};
@@ -15,11 +15,11 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum GateName {
     Audience,
+    Relevance,
     NotFor,
     Temporal,
     Deprecated,
     Supersession,
-    Relevance,
     SkillEligibility,
     Attestation,
     Payment,
@@ -30,13 +30,14 @@ pub enum GateName {
     ContextBudget,
 }
 
+/// The full cascade in the order the planner walks it (the reference's `GATE_ORDER`).
 pub const GATE_ORDER: [GateName; 14] = [
     GateName::Audience,
+    GateName::Relevance,
     GateName::NotFor,
     GateName::Temporal,
     GateName::Deprecated,
     GateName::Supersession,
-    GateName::Relevance,
     GateName::SkillEligibility,
     GateName::Attestation,
     GateName::Payment,
@@ -84,6 +85,9 @@ pub struct UnitTrace {
     pub tokens: Option<TokensOut>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<CostOut>,
+    /// Advisory negative-routing annotation when `not_for` demoted this (selected) unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caution: Option<String>,
     /// The unit's declared action scope, echoed from the manifest (#100), or `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action_scope: Option<ActionScope>,
@@ -157,7 +161,7 @@ pub fn trace(manifest: &Manifest, task: &str, options: &PlanOptions) -> Decision
     let upstream_spent = budget.and_then(|b| b.spent).unwrap_or(0.0);
     let context_budget = options.context_budget;
 
-    let selected_ids: std::collections::HashSet<&str> = p.selected.iter().map(|u| u.id.as_str()).collect();
+    let selected_by_id: std::collections::HashMap<&str, &PlannedUnit> = p.selected.iter().map(|u| (u.id.as_str(), u)).collect();
 
     let ar = manifest.trust.as_ref().and_then(|t| t.agent_requirements.as_ref());
     let requires_attestation = ar.and_then(|a| a.require_attestation).unwrap_or(false);
@@ -199,22 +203,33 @@ pub fn trace(manifest: &Manifest, task: &str, options: &PlanOptions) -> Decision
             continue;
         }
 
-        // 2. not_for
-        let nf = unit.not_for.iter().find(|n| {
-            let low = n.to_lowercase();
-            task_terms.iter().any(|t| low.contains(t))
-        });
-        if let Some(nf) = nf {
-            reject!(GateName::NotFor, format!("not_for declares it does not serve '{}'", nf));
+        // 2. relevance — term matching and attribution come from evaluate_routing, the
+        // same evaluation plan() uses. The positive (base) score is shown here; any
+        // advisory demotion is attributed to the following not_for gate.
+        let routing = evaluate_routing(unit, &task_terms);
+        score = routing.score;
+        if routing.base_score == 0 {
+            reject!(GateName::Relevance, "no task-relevance match".to_string());
         } else {
-            pass!(GateName::NotFor, if !unit.not_for.is_empty() { format!("task terms do not match {}", json_arr(&unit.not_for)) } else { "no not_for declarations".to_string() });
+            pass!(GateName::Relevance, format!("score {}: {}", routing.base_score, routing.base_reasons.join("; ")));
         }
         if rejected {
             candidates.push(Candidate { unit, gates, rejected, rejected_by, score, load_eligible, payment });
             continue;
         }
 
-        // 3. temporal
+        // 3. not_for — exact-token matching; advisory by default, strict only on opt-in.
+        match &routing.negative {
+            Some(negative) if negative.strict => reject!(GateName::NotFor, negative.detail.clone()),
+            Some(negative) => pass!(GateName::NotFor, negative.detail.clone()),
+            None => pass!(GateName::NotFor, if !unit.not_for.is_empty() { format!("task terms do not match {}", json_arr(&unit.not_for)) } else { "no not_for declarations".to_string() }),
+        }
+        if rejected {
+            candidates.push(Candidate { unit, gates, rejected, rejected_by, score, load_eligible, payment });
+            continue;
+        }
+
+        // 4. temporal
         match temporal_status(unit, &as_of) {
             TemporalStatus::Future => reject!(GateName::Temporal, format!("not active until {}", unit.temporal.as_ref().and_then(|t| t.valid_from.as_deref()).unwrap_or(""))),
             TemporalStatus::Expired => {
@@ -228,7 +243,7 @@ pub fn trace(manifest: &Manifest, task: &str, options: &PlanOptions) -> Decision
             continue;
         }
 
-        // 4. deprecated
+        // 5. deprecated
         if unit.deprecated == Some(true) {
             reject!(GateName::Deprecated, "deprecated".to_string());
         } else {
@@ -239,7 +254,7 @@ pub fn trace(manifest: &Manifest, task: &str, options: &PlanOptions) -> Decision
             continue;
         }
 
-        // 5. supersession
+        // 6. supersession
         if let Some(successor) = selectable_successor(unit, manifest, &as_of, &caps.role) {
             reject!(GateName::Supersession, format!("superseded by {} (successor active)", successor));
         } else {
@@ -247,19 +262,6 @@ pub fn trace(manifest: &Manifest, task: &str, options: &PlanOptions) -> Decision
                 Some(s) => format!("successor '{}' not active", s),
                 None => "no supersession declared".to_string(),
             });
-        }
-        if rejected {
-            candidates.push(Candidate { unit, gates, rejected, rejected_by, score, load_eligible, payment });
-            continue;
-        }
-
-        // 6. relevance
-        let (s, reasons) = score_unit(unit, &task_terms);
-        score = s;
-        if score == 0 {
-            reject!(GateName::Relevance, "no task-relevance match".to_string());
-        } else {
-            pass!(GateName::Relevance, format!("score {}: {}", score, reasons.join("; ")));
         }
         if rejected {
             candidates.push(Candidate { unit, gates, rejected, rejected_by, score, load_eligible, payment });
@@ -280,7 +282,7 @@ pub fn trace(manifest: &Manifest, task: &str, options: &PlanOptions) -> Decision
                 pass!(GateName::SkillEligibility, "kind: skill not invoke-eligible: no explicit eligibility grant (loadEligible=false)".to_string());
             }
         } else {
-            pass!(GateName::SkillEligibility, if unit.kind.as_deref() == Some("skill") { "kind: skill with explicit eligibility grant".to_string() } else { "not a skill".to_string() });
+            pass!(GateName::SkillEligibility, if unit.kind.as_deref() == Some("skill") { "kind: skill with explicit eligibility grant".to_string() } else { "not a governed procedure".to_string() });
         }
         if rejected {
             candidates.push(Candidate { unit, gates, rejected, rejected_by, score, load_eligible, payment });
@@ -425,7 +427,8 @@ pub fn trace(manifest: &Manifest, task: &str, options: &PlanOptions) -> Decision
     let units: Vec<UnitTrace> = candidates
         .iter()
         .map(|c| {
-            let outcome = if selected_ids.contains(c.unit.id.as_str()) { "selected" } else { "skipped" };
+            let planned = selected_by_id.get(c.unit.id.as_str());
+            let outcome = if planned.is_some() { "selected" } else { "skipped" };
             let mut ut = UnitTrace {
                 id: c.unit.id.clone(),
                 path: c.unit.path.clone(),
@@ -436,6 +439,7 @@ pub fn trace(manifest: &Manifest, task: &str, options: &PlanOptions) -> Decision
                 score: if c.score > 0 { Some(c.score) } else { None },
                 tokens: None,
                 cost: None,
+                caution: None,
                 action_scope: c.unit.action_scope.clone(),
             };
             if outcome == "selected" {
@@ -449,6 +453,7 @@ pub fn trace(manifest: &Manifest, task: &str, options: &PlanOptions) -> Decision
                         ut.cost = Some(CostOut { amount, currency: c.payment.currency.clone(), method: c.payment.method.clone() });
                     }
                 }
+                ut.caution = planned.and_then(|u| u.caution.clone());
             }
             ut
         })

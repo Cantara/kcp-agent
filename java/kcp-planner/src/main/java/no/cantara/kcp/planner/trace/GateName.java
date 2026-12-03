@@ -6,15 +6,17 @@ import java.util.List;
  * The 14 gates of the planner cascade, in the exact evaluation order the planner
  * walks. Each constant carries its wire name — the lowercase, snake_case identifier
  * that appears in trace output and matches the TypeScript reference
- * ({@code audience}, {@code not_for}, …, {@code context_budget}).
+ * ({@code audience}, {@code relevance}, {@code not_for}, …, {@code context_budget}).
+ * Relevance is scored before negative routing ({@code not_for}), which in turn precedes
+ * the temporal gates — the reference's {@code GATE_ORDER}.
  */
 public enum GateName {
     AUDIENCE("audience"),
+    RELEVANCE("relevance"),
     NOT_FOR("not_for"),
     TEMPORAL("temporal"),
     DEPRECATED("deprecated"),
     SUPERSESSION("supersession"),
-    RELEVANCE("relevance"),
     SKILL_ELIGIBILITY("skill_eligibility"),
     ATTESTATION("attestation"),
     PAYMENT("payment"),

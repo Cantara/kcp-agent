@@ -1,6 +1,6 @@
 {
   "name": "audience-role-excludes",
-  "manifest": "kcp_version: \"0.25\"\nproject: hr\nversion: 1.0.0\nunits:\n  - id: salary-review\n    path: hr/salary.md\n    intent: \"Annual salary review for the merger integration team\"\n    audience: [human]\n    triggers: [salary, review, merger]\n  - id: press-kit\n    path: comms/press.md\n    intent: \"Press kit for the merger announcement\"\n    audience: [agent, human]\n    triggers: [press, merger, announcement]\n    not_for: [salary negotiation]\n",
+  "manifest": "kcp_version: \"0.25\"\nproject: hr\nversion: 1.0.0\nunits:\n  - id: salary-review\n    path: hr/salary.md\n    intent: \"Annual salary review for the merger integration team\"\n    audience: [human]\n    triggers: [salary, review, merger]\n  - id: press-kit\n    path: comms/press.md\n    intent: \"Press kit for the merger announcement\"\n    audience: [agent, human]\n    triggers: [press, merger, announcement]\n    not_for: [salary negotiation]\n    not_for_strict: true\n",
   "task": "merger salary review",
   "options": {
     "asOf": "2026-07-06",
@@ -54,12 +54,18 @@
             "detail": "role 'agent' in [\"agent\",\"human\"]"
           },
           {
+            "gate": "relevance",
+            "passed": true,
+            "detail": "score 7: intent matches 1 term(s): [\"merger\"]; triggers match 1 term(s): [\"merger\"]"
+          },
+          {
             "gate": "not_for",
             "passed": false,
             "detail": "not_for declares it does not serve 'salary negotiation'"
           }
         ],
-        "rejectedBy": "not_for"
+        "rejectedBy": "not_for",
+        "score": 7
       }
     ],
     "gateSummary": [
@@ -67,6 +73,11 @@
         "gate": "audience",
         "passed": 1,
         "failed": 1
+      },
+      {
+        "gate": "relevance",
+        "passed": 1,
+        "failed": 0
       },
       {
         "gate": "not_for",
@@ -85,11 +96,6 @@
       },
       {
         "gate": "supersession",
-        "passed": 0,
-        "failed": 0
-      },
-      {
-        "gate": "relevance",
         "passed": 0,
         "failed": 0
       },

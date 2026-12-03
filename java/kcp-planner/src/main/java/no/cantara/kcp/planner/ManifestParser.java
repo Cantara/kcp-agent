@@ -132,6 +132,7 @@ public final class ManifestParser {
                 asStr(get(v, "auth_scope")),
                 optBool(v, "deprecated"),
                 asStrArr(get(v, "not_for")),
+                optBool(v, "not_for_strict"),
                 parsePayment(get(v, "payment")),
                 parseRateLimits(get(v, "rate_limits")),
                 temporal,

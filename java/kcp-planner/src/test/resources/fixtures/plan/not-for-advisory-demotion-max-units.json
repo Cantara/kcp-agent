@@ -1,0 +1,17 @@
+{
+  "name": "not-for-advisory-demotion-max-units",
+  "manifest": "kcp_version: \"0.25\"\nproject: negative-routing\nversion: 1.0.0\nunits:\n  - id: deep-dive\n    path: docs/deep.md\n    intent: \"GDPR data residency deep dive\"\n    audience: [agent]\n    triggers: [gdpr, data, residency]\n    not_for: [medical advice]\n  - id: overview\n    path: docs/overview.md\n    intent: \"GDPR data residency overview\"\n    audience: [agent]\n    triggers: [gdpr, residency]\n",
+  "task": "gdpr data residency medical",
+  "options": {
+    "asOf": "2026-07-06",
+    "maxUnits": 1,
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ]
+    }
+  },
+  "expect": "{\n  \"task\": \"gdpr data residency medical\",\n  \"manifest\": {\n    \"project\": \"negative-routing\",\n    \"version\": \"1.0.0\",\n    \"kcpVersion\": \"0.25\",\n    \"source\": \"not-for-advisory-demotion-max-units\"\n  },\n  \"trust\": {\n    \"requiresAttestation\": false,\n    \"agentCanAttest\": true,\n    \"note\": \"no manifest-level attestation requirement\"\n  },\n  \"asOf\": \"2026-07-06\",\n  \"options\": {\n    \"capabilities\": {\n      \"role\": \"agent\",\n      \"paymentMethods\": [\n        \"free\",\n        \"x402\"\n      ],\n      \"credentials\": []\n    },\n    \"maxUnits\": 1,\n    \"strict\": false\n  },\n  \"selected\": [\n    {\n      \"id\": \"overview\",\n      \"path\": \"docs/overview.md\",\n      \"intent\": \"GDPR data residency overview\",\n      \"score\": 17,\n      \"reasons\": [\n        \"intent matches 3 term(s): [\\\"gdpr\\\",\\\"data\\\",\\\"residency\\\"]\",\n        \"triggers match 2 term(s): [\\\"gdpr\\\",\\\"residency\\\"]\"\n      ],\n      \"payment\": {\n        \"method\": \"free\",\n        \"affordable\": true\n      },\n      \"requiresAttestation\": false,\n      \"loadEligible\": true\n    }\n  ],\n  \"skipped\": [],\n  \"federation\": [],\n  \"budget\": {\n    \"rateTier\": \"default\",\n    \"perRequestCosts\": [],\n    \"note\": \"all selected units are free to load at the resolved tier.\"\n  },\n  \"context\": {\n    \"approximate\": false,\n    \"unmeasured\": 1,\n    \"note\": \"no context budget set.\"\n  },\n  \"warnings\": [\n    \"1 relevant unit(s) beyond maxUnits=1 not selected\"\n  ],\n  \"schemaVersion\": 1,\n  \"kind\": \"plan\"\n}"
+}

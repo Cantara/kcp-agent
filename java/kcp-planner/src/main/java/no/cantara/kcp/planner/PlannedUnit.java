@@ -11,8 +11,10 @@ import no.cantara.kcp.planner.model.Unit;
  * @param id                  the unit id
  * @param path                the unit content path
  * @param intent              the unit intent
- * @param score               the relevance score
+ * @param score               the relevance score — already demoted when {@code caution} is set
  * @param reasons             the per-signal scoring and gating reasons, in order
+ * @param caution             the advisory negative-routing annotation when a {@code not_for} match
+ *                            demoted this unit (e.g. {@code not_for match: 'end-user login'}), else {@code null}
  * @param payment             the payment decision
  * @param requiresAttestation whether this unit requires attestation
  * @param loadEligible        whether the unit can actually be loaded (vs listed but gated)
@@ -24,6 +26,7 @@ public record PlannedUnit(
         String intent,
         int score,
         List<String> reasons,
+        String caution,
         PaymentPlan payment,
         boolean requiresAttestation,
         boolean loadEligible,

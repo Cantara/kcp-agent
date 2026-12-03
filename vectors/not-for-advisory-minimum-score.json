@@ -1,0 +1,40 @@
+{
+  "name": "not-for-advisory-minimum-score",
+  "spec": "§4.20",
+  "description": "the lowest positive score (one id/path term, 2) is demoted to 1 and the unit stays selected",
+  "manifest": "kcp_version: \"0.25\"\nproject: negative-routing\nversion: 1.0.0\nunits:\n  - id: gdpr-index\n    path: docs/index.md\n    intent: \"Reference list\"\n    audience: [agent]\n    triggers: []\n    not_for: [medical advice]\n",
+  "task": "gdpr medical",
+  "options": {
+    "asOf": "2026-07-06",
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ]
+    }
+  },
+  "expect": {
+    "selected": [
+      {
+        "id": "gdpr-index",
+        "loadEligible": true,
+        "score": 1
+      }
+    ],
+    "skipped": [],
+    "federation": [],
+    "trust": {
+      "requiresAttestation": false,
+      "agentCanAttest": true
+    },
+    "budget": {
+      "rateTier": "default"
+    },
+    "context": {
+      "approximate": false,
+      "unmeasured": 1
+    },
+    "warnings": []
+  }
+}

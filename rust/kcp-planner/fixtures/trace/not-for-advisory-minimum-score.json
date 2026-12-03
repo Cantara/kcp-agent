@@ -1,0 +1,187 @@
+{
+  "name": "not-for-advisory-minimum-score",
+  "manifest": "kcp_version: \"0.25\"\nproject: negative-routing\nversion: 1.0.0\nunits:\n  - id: gdpr-index\n    path: docs/index.md\n    intent: \"Reference list\"\n    audience: [agent]\n    triggers: []\n    not_for: [medical advice]\n",
+  "task": "gdpr medical",
+  "options": {
+    "asOf": "2026-07-06",
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ]
+    }
+  },
+  "expect": {
+    "taskTerms": [
+      "gdpr",
+      "medical"
+    ],
+    "asOf": "2026-07-06",
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ],
+      "credentials": []
+    },
+    "units": [
+      {
+        "id": "gdpr-index",
+        "path": "docs/index.md",
+        "intent": "Reference list",
+        "outcome": "selected",
+        "gates": [
+          {
+            "gate": "audience",
+            "passed": true,
+            "detail": "role 'agent' in [\"agent\"]"
+          },
+          {
+            "gate": "relevance",
+            "passed": true,
+            "detail": "score 2: id/path matches 1 term(s): [\"gdpr\"]"
+          },
+          {
+            "gate": "not_for",
+            "passed": true,
+            "detail": "not_for advisory match 'medical advice' (matched term(s): [\"medical\"]); score demoted from 2 to 1"
+          },
+          {
+            "gate": "temporal",
+            "passed": true,
+            "detail": "no temporal constraint"
+          },
+          {
+            "gate": "deprecated",
+            "passed": true,
+            "detail": "not deprecated"
+          },
+          {
+            "gate": "supersession",
+            "passed": true,
+            "detail": "no supersession declared"
+          },
+          {
+            "gate": "skill_eligibility",
+            "passed": true,
+            "detail": "not a governed procedure"
+          },
+          {
+            "gate": "attestation",
+            "passed": true,
+            "detail": "no attestation required"
+          },
+          {
+            "gate": "payment",
+            "passed": true,
+            "detail": "free"
+          },
+          {
+            "gate": "access",
+            "passed": true,
+            "detail": "public access"
+          },
+          {
+            "gate": "strict",
+            "passed": true,
+            "detail": "non-strict mode"
+          },
+          {
+            "gate": "max_units",
+            "passed": true,
+            "detail": "position 1 within cap of 5"
+          },
+          {
+            "gate": "money_budget",
+            "passed": true,
+            "detail": "no budget ceiling set"
+          },
+          {
+            "gate": "context_budget",
+            "passed": true,
+            "detail": "no context budget set"
+          }
+        ],
+        "score": 1,
+        "tokens": {
+          "source": "unmeasured"
+        },
+        "caution": "not_for match: 'medical advice'"
+      }
+    ],
+    "gateSummary": [
+      {
+        "gate": "audience",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "relevance",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "not_for",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "temporal",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "deprecated",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "supersession",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "skill_eligibility",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "attestation",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "payment",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "access",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "strict",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "max_units",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "money_budget",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "context_budget",
+        "passed": 1,
+        "failed": 0
+      }
+    ]
+  }
+}

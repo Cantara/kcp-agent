@@ -145,10 +145,14 @@ pub fn plan_to_value(
                 ("intent", Value::from(u.intent.clone())),
                 ("score", Value::from(u.score)),
                 ("reasons", Value::from(u.reasons.clone())),
-                ("payment", obj(pay)),
-                ("requiresAttestation", Value::from(u.requires_attestation)),
-                ("loadEligible", Value::from(u.load_eligible)),
             ];
+            // `caution` sits between `reasons` and `payment`, as in the reference's PlannedUnit.
+            if let Some(caution) = &u.caution {
+                unit_pairs.push(("caution", Value::from(caution.clone())));
+            }
+            unit_pairs.push(("payment", obj(pay)));
+            unit_pairs.push(("requiresAttestation", Value::from(u.requires_attestation)));
+            unit_pairs.push(("loadEligible", Value::from(u.load_eligible)));
             if let Some(scope) = &u.action_scope {
                 unit_pairs.push(("action_scope", serde_json::to_value(scope).unwrap_or(Value::Null)));
             }

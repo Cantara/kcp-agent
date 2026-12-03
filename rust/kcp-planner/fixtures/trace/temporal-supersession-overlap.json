@@ -40,6 +40,11 @@
             "detail": "role 'agent' in [\"agent\"]"
           },
           {
+            "gate": "relevance",
+            "passed": true,
+            "detail": "score 23: intent matches 3 term(s): [\"sovereign\",\"compute\",\"award\"]; triggers match 3 term(s): [\"sovereign\",\"compute\",\"award\"]; id/path matches 1 term(s): [\"award\"]"
+          },
+          {
             "gate": "not_for",
             "passed": true,
             "detail": "no not_for declarations"
@@ -60,7 +65,8 @@
             "detail": "superseded by award-exclusive (successor active)"
           }
         ],
-        "rejectedBy": "supersession"
+        "rejectedBy": "supersession",
+        "score": 23
       },
       {
         "id": "award-exclusive",
@@ -72,6 +78,11 @@
             "gate": "audience",
             "passed": true,
             "detail": "role 'agent' in [\"agent\"]"
+          },
+          {
+            "gate": "relevance",
+            "passed": true,
+            "detail": "score 23: intent matches 3 term(s): [\"sovereign\",\"compute\",\"award\"]; triggers match 3 term(s): [\"sovereign\",\"compute\",\"award\"]; id/path matches 1 term(s): [\"award\"]"
           },
           {
             "gate": "not_for",
@@ -94,14 +105,9 @@
             "detail": "no supersession declared"
           },
           {
-            "gate": "relevance",
-            "passed": true,
-            "detail": "score 23: intent matches 3 term(s); triggers match 3 term(s); id/path matches 1 term(s)"
-          },
-          {
             "gate": "skill_eligibility",
             "passed": true,
-            "detail": "not a skill"
+            "detail": "not a governed procedure"
           },
           {
             "gate": "attestation",
@@ -152,6 +158,11 @@
         "failed": 0
       },
       {
+        "gate": "relevance",
+        "passed": 2,
+        "failed": 0
+      },
+      {
         "gate": "not_for",
         "passed": 2,
         "failed": 0
@@ -170,11 +181,6 @@
         "gate": "supersession",
         "passed": 1,
         "failed": 1
-      },
-      {
-        "gate": "relevance",
-        "passed": 1,
-        "failed": 0
       },
       {
         "gate": "skill_eligibility",

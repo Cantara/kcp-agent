@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -65,80 +66,154 @@ public final class KcpPlanner {
             java.util.regex.Pattern.compile("[^\\p{L}\\p{N}]+", java.util.regex.Pattern.UNICODE_CHARACTER_CLASS);
 
     /**
-     * Tokenize a task into matchable terms — lowercased, split on any non-letter/
-     * digit boundary (Unicode-aware), with terms of two characters or fewer and
-     * stopwords dropped. Shared with the validator so the lint sees exactly what
-     * the planner sees.
+     * Tokenize task/metadata text into distinct matchable terms — lowercased, split on
+     * any non-letter/digit boundary (Unicode-aware), with terms of two characters or
+     * fewer and stopwords dropped. The first occurrence wins, so a repeated query word
+     * cannot inflate a score. Shared with the validator so the lint sees exactly what
+     * the planner sees. Mirrors {@code terms} in {@code src/planner.ts}.
      *
-     * @param task the task text
-     * @return the search terms, in order, duplicates preserved
+     * @param task the task (or metadata) text
+     * @return the distinct search terms, in first-occurrence order
      */
     public static List<String> terms(String task) {
-        List<String> out = new ArrayList<>();
+        Set<String> out = new LinkedHashSet<>();
         for (String t : NON_WORD.split(task.toLowerCase(Locale.ROOT))) {
             if (t.length() > 2 && !STOPWORDS.contains(t)) {
+                out.add(t);
+            }
+        }
+        return new ArrayList<>(out);
+    }
+
+    /**
+     * THE matching rule — the single place that decides whether a query term matches a
+     * piece of unit metadata. A query term matches when it occurs in {@code text} as a
+     * complete token (the text is tokenized with the same {@link #terms} as the task);
+     * there is no stemming, fuzzy matching or substring aliasing. Positive scoring
+     * (intent, triggers, id/path), negative routing ({@code not_for}) and the validator's
+     * {@code not_for} lint all go through here, so a change to the rule is a change to
+     * this method only. Mirrors {@code matchingTerms} in {@code src/planner.ts}.
+     *
+     * @param taskTerms the query terms
+     * @param text      the metadata text to match against
+     * @return the distinct query terms found in {@code text}, in query order
+     */
+    public static List<String> matchingTerms(List<String> taskTerms, String text) {
+        Set<String> queryTerms = new LinkedHashSet<>();
+        for (String t : taskTerms) {
+            queryTerms.add(t.toLowerCase(Locale.ROOT));
+        }
+        Set<String> textTerms = new HashSet<>(terms(text));
+        List<String> out = new ArrayList<>();
+        for (String t : queryTerms) {
+            if (textTerms.contains(t)) {
                 out.add(t);
             }
         }
         return out;
     }
 
-    /** The score and per-signal reasons for one unit. */
-    private record ScoreResult(int score, List<String> reasons) {
+    /** The positive score and per-signal reasons for one unit. */
+    record ScoreResult(int score, List<String> reasons) {
     }
 
     /**
-     * Score a unit against the task terms — intent (+3), trigger (+4, bidirectional
-     * substring), id/path (+2). Mirrors {@code scoreUnit} in {@code src/planner.ts}.
+     * Score a unit against the task terms using exact tokens — intent (+3), triggers
+     * (+4), id/path (+2) per distinct matching term. Each reason names the contributing
+     * terms, JSON-encoded in query order. Mirrors {@code scoreUnit} in
+     * {@code src/planner.ts}.
      *
      * @param unit      the unit to score
      * @param taskTerms the task terms from {@link #terms}
      * @return the score and the per-signal reasons
      */
     static ScoreResult scoreUnit(Unit unit, List<String> taskTerms) {
-        String intent = unit.intent().toLowerCase(Locale.ROOT);
-        List<String> triggers = new ArrayList<>();
-        for (String tr : unit.triggers()) {
-            triggers.add(tr.toLowerCase(Locale.ROOT));
-        }
-        String idPath = (unit.id() + " " + unit.path()).toLowerCase(Locale.ROOT);
+        List<String> intent = matchingTerms(taskTerms, unit.intent());
+        List<String> triggers = matchingTerms(taskTerms, String.join(" ", unit.triggers()));
+        List<String> idPath = matchingTerms(taskTerms, unit.id() + " " + unit.path());
 
-        int intentHits = 0;
-        int triggerHits = 0;
-        int idHits = 0;
-        for (String t : taskTerms) {
-            if (intent.contains(t)) {
-                intentHits++;
-            }
-            boolean triggerHit = false;
-            for (String tr : triggers) {
-                if (tr.contains(t) || t.contains(tr)) {
-                    triggerHit = true;
-                    break;
-                }
-            }
-            if (triggerHit) {
-                triggerHits++;
-            }
-            if (idPath.contains(t)) {
-                idHits++;
-            }
-        }
-        int score = 0;
+        int score = intent.size() * 3 + triggers.size() * 4 + idPath.size() * 2;
         List<String> reasons = new ArrayList<>();
-        if (intentHits > 0) {
-            score += intentHits * 3;
-            reasons.add("intent matches " + intentHits + " term(s)");
+        if (!intent.isEmpty()) {
+            reasons.add("intent matches " + intent.size() + " term(s): " + jsonArr(intent));
         }
-        if (triggerHits > 0) {
-            score += triggerHits * 4;
-            reasons.add("triggers match " + triggerHits + " term(s)");
+        if (!triggers.isEmpty()) {
+            reasons.add("triggers match " + triggers.size() + " term(s): " + jsonArr(triggers));
         }
-        if (idHits > 0) {
-            score += idHits * 2;
-            reasons.add("id/path matches " + idHits + " term(s)");
+        if (!idPath.isEmpty()) {
+            reasons.add("id/path matches " + idPath.size() + " term(s): " + jsonArr(idPath));
         }
         return new ScoreResult(score, reasons);
+    }
+
+    /**
+     * A {@code not_for} match that applies to a relevant unit. Mirrors
+     * {@code NegativeRoutingDecision} in {@code src/planner.ts}.
+     *
+     * @param phrase       the matched {@code not_for} entry, verbatim
+     * @param matchedTerms the query terms found in the phrase, in query order
+     * @param strict       whether the unit opted in to hard exclusion ({@code not_for_strict: true})
+     * @param detail       the reason / gate-detail sentence
+     * @param caution      the advisory annotation for the plan, or {@code null} when strict
+     */
+    record NegativeRouting(String phrase, List<String> matchedTerms, boolean strict, String detail, String caution) {
+    }
+
+    /**
+     * The routing verdict for one unit: the effective (possibly demoted) score and
+     * reasons, the positive base score and reasons, and the negative-routing decision.
+     * Mirrors {@code RoutingEvaluation} in {@code src/planner.ts}.
+     *
+     * @param score       the effective score — demoted on an advisory {@code not_for} match
+     * @param reasons     the effective reasons — the base reasons plus the demotion sentence
+     * @param baseScore   the positive score before any demotion
+     * @param baseReasons the positive reasons
+     * @param negative    the {@code not_for} decision, or {@code null} when none applies
+     */
+    record RoutingEvaluation(int score, List<String> reasons, int baseScore, List<String> baseReasons,
+            NegativeRouting negative) {
+    }
+
+    /**
+     * Canonical positive + negative routing evaluation, shared by {@link #plan} and
+     * {@link #trace} so score, term attribution, demotion and strict exclusion cannot
+     * drift. The first {@code not_for} entry (declaration order) with a matching query
+     * term wins, and negative routing applies only to a relevant unit (score above 0).
+     * An advisory match halves the score (floor, minimum 1); a strict match
+     * ({@code not_for_strict: true}) leaves the score alone and excludes the unit.
+     * Mirrors {@code evaluateRouting} in {@code src/planner.ts}.
+     *
+     * @param unit      the unit to evaluate
+     * @param taskTerms the task terms from {@link #terms}
+     * @return the routing verdict
+     */
+    static RoutingEvaluation evaluateRouting(Unit unit, List<String> taskTerms) {
+        ScoreResult positive = scoreUnit(unit, taskTerms);
+        String phrase = null;
+        List<String> matchedTerms = List.of();
+        for (String entry : unit.notFor()) {
+            List<String> hits = matchingTerms(taskTerms, entry);
+            if (!hits.isEmpty()) {
+                phrase = entry;
+                matchedTerms = hits;
+                break;
+            }
+        }
+        if (phrase == null || positive.score() == 0) {
+            return new RoutingEvaluation(positive.score(), positive.reasons(), positive.score(), positive.reasons(), null);
+        }
+        if (Boolean.TRUE.equals(unit.notForStrict())) {
+            return new RoutingEvaluation(positive.score(), positive.reasons(), positive.score(), positive.reasons(),
+                    new NegativeRouting(phrase, matchedTerms, true,
+                            "not_for declares it does not serve '" + phrase + "'", null));
+        }
+        int score = Math.max(1, positive.score() / 2);
+        String detail = "not_for advisory match '" + phrase + "' (matched term(s): " + jsonArr(matchedTerms)
+                + "); score demoted from " + positive.score() + " to " + score;
+        List<String> reasons = new ArrayList<>(positive.reasons());
+        reasons.add(detail);
+        return new RoutingEvaluation(score, reasons, positive.score(), positive.reasons(),
+                new NegativeRouting(phrase, matchedTerms, false, detail, "not_for match: '" + phrase + "'"));
     }
 
     private enum TemporalStatus {
@@ -273,13 +348,19 @@ public final class KcpPlanner {
                         "audience " + jsonArr(unit.audience()) + " excludes role '" + caps.role() + "'"));
                 continue;
             }
-            // 2. not_for
-            String nf = firstNotFor(unit.notFor(), taskTerms);
-            if (nf != null) {
-                skipped.add(new SkippedUnit(unit.id(), "not_for declares it does not serve '" + nf + "'"));
+            // 2. relevance, 3. not_for — score first, then apply negative routing before
+            // the temporal gates and the top-N cut. evaluateRouting is also the trace's
+            // sole source for these decisions.
+            RoutingEvaluation routing = evaluateRouting(unit, taskTerms);
+            if (routing.baseScore() == 0) {
+                skipped.add(new SkippedUnit(unit.id(), "no task-relevance match"));
                 continue;
             }
-            // 3. temporal
+            if (routing.negative() != null && routing.negative().strict()) {
+                skipped.add(new SkippedUnit(unit.id(), routing.negative().detail()));
+                continue;
+            }
+            // 4. temporal
             TemporalStatus ts = temporalStatus(unit, asOf);
             if (ts == TemporalStatus.FUTURE) {
                 skipped.add(new SkippedUnit(unit.id(),
@@ -294,24 +375,18 @@ public final class KcpPlanner {
                         "expired " + orEmpty(unit.temporal() != null ? unit.temporal().validUntil() : null) + succ));
                 continue;
             }
-            // 4. deprecated
+            // 5. deprecated
             if (Boolean.TRUE.equals(unit.deprecated())) {
                 skipped.add(new SkippedUnit(unit.id(), "deprecated"));
                 continue;
             }
-            // 5. supersession precedence
+            // 6. supersession precedence
             String successor = selectableSuccessor(unit, manifest, asOf, caps.role());
             if (successor != null) {
                 skipped.add(new SkippedUnit(unit.id(), "superseded by " + successor + " (successor active)"));
                 continue;
             }
-            // 6. relevance
-            ScoreResult sr = scoreUnit(unit, taskTerms);
-            if (sr.score() == 0) {
-                skipped.add(new SkippedUnit(unit.id(), "no task-relevance match"));
-                continue;
-            }
-            List<String> reasons = new ArrayList<>(sr.reasons());
+            List<String> reasons = new ArrayList<>(routing.reasons());
             // 7. skill_eligibility: a procedure/skill (kind: skill) is a governed unit
             // that fails closed — it is load/invoke-eligible only with an explicit
             // grant (load_eligible: true). Non-skill units and eligible skills pass.
@@ -354,7 +429,8 @@ public final class KcpPlanner {
                 skipped.add(new SkippedUnit(unit.id(), reason));
                 continue;
             }
-            selected.add(new PlannedUnit(unit.id(), unit.path(), unit.intent(), sr.score(), reasons,
+            selected.add(new PlannedUnit(unit.id(), unit.path(), unit.intent(), routing.score(), reasons,
+                    routing.negative() != null ? routing.negative().caution() : null,
                     payment, unitRequiresAttestation, loadEligible, unit.actionScope()));
         }
 
@@ -541,9 +617,9 @@ public final class KcpPlanner {
                 ? BigDecimal.valueOf(budget.spent()) : BigDecimal.ZERO;
         Integer contextBudget = options.contextBudget();
 
-        Set<String> selectedIds = new java.util.HashSet<>();
+        Map<String, PlannedUnit> selectedById = new HashMap<>();
         for (PlannedUnit u : p.selected()) {
-            selectedIds.add(u.id());
+            selectedById.put(u.id(), u);
         }
 
         boolean requiresAttestation = manifest.trust() != null
@@ -573,10 +649,26 @@ public final class KcpPlanner {
                 candidates.add(c);
                 continue;
             }
-            // 2. not_for
-            String nf = firstNotFor(unit.notFor(), taskTerms);
-            if (nf != null) {
-                c.reject(GateName.NOT_FOR, "not_for declares it does not serve '" + nf + "'");
+            // 2. relevance — term matching and attribution come from evaluateRouting, the
+            // same evaluation plan() uses. The positive score is shown here; any advisory
+            // demotion is attributed to the not_for gate that follows.
+            RoutingEvaluation routing = evaluateRouting(unit, taskTerms);
+            c.score = routing.score();
+            if (routing.baseScore() == 0) {
+                c.reject(GateName.RELEVANCE, "no task-relevance match");
+            } else {
+                c.pass(GateName.RELEVANCE, "score " + routing.baseScore() + ": " + String.join("; ", routing.baseReasons()));
+            }
+            if (c.rejected) {
+                candidates.add(c);
+                continue;
+            }
+            // 3. not_for — exact-token matching; advisory by default, strict only on opt-in.
+            NegativeRouting negative = routing.negative();
+            if (negative != null && negative.strict()) {
+                c.reject(GateName.NOT_FOR, negative.detail());
+            } else if (negative != null) {
+                c.pass(GateName.NOT_FOR, negative.detail());
             } else {
                 c.pass(GateName.NOT_FOR, unit.notFor().isEmpty()
                         ? "no not_for declarations"
@@ -586,7 +678,7 @@ public final class KcpPlanner {
                 candidates.add(c);
                 continue;
             }
-            // 3. temporal
+            // 4. temporal
             TemporalStatus ts = temporalStatus(unit, asOf);
             if (ts == TemporalStatus.FUTURE) {
                 c.reject(GateName.TEMPORAL, "not active until " + orEmpty(unit.temporal() != null ? unit.temporal().validFrom() : null));
@@ -601,7 +693,7 @@ public final class KcpPlanner {
                 candidates.add(c);
                 continue;
             }
-            // 4. deprecated
+            // 5. deprecated
             if (Boolean.TRUE.equals(unit.deprecated())) {
                 c.reject(GateName.DEPRECATED, "deprecated");
             } else {
@@ -611,7 +703,7 @@ public final class KcpPlanner {
                 candidates.add(c);
                 continue;
             }
-            // 5. supersession
+            // 6. supersession
             String successor = selectableSuccessor(unit, manifest, asOf, caps.role());
             if (successor != null) {
                 c.reject(GateName.SUPERSESSION, "superseded by " + successor + " (successor active)");
@@ -619,18 +711,6 @@ public final class KcpPlanner {
                 c.pass(GateName.SUPERSESSION, unit.temporal() != null && unit.temporal().supersededBy() != null
                         ? "successor '" + unit.temporal().supersededBy() + "' not active"
                         : "no supersession declared");
-            }
-            if (c.rejected) {
-                candidates.add(c);
-                continue;
-            }
-            // 6. relevance
-            ScoreResult sr = scoreUnit(unit, taskTerms);
-            c.score = sr.score();
-            if (c.score == 0) {
-                c.reject(GateName.RELEVANCE, "no task-relevance match");
-            } else {
-                c.pass(GateName.RELEVANCE, "score " + c.score + ": " + String.join("; ", sr.reasons()));
             }
             if (c.rejected) {
                 candidates.add(c);
@@ -652,7 +732,7 @@ public final class KcpPlanner {
                 }
             } else {
                 c.pass(GateName.SKILL_ELIGIBILITY, "skill".equals(unit.kind())
-                        ? "kind: skill with explicit eligibility grant" : "not a skill");
+                        ? "kind: skill with explicit eligibility grant" : "not a governed procedure");
             }
             if (c.rejected) {
                 candidates.add(c);
@@ -768,11 +848,13 @@ public final class KcpPlanner {
         // Build UnitTrace from candidates, in manifest order.
         List<UnitTrace> unitTraces = new ArrayList<>();
         for (Candidate c : candidates) {
-            String outcome = selectedIds.contains(c.unit.id()) ? "selected" : "skipped";
+            PlannedUnit planned = selectedById.get(c.unit.id());
+            String outcome = planned != null ? "selected" : "skipped";
             Integer score = c.score > 0 ? c.score : null;
             UnitTrace.Tokens tokens = null;
             UnitTrace.Cost cost = null;
-            if (outcome.equals("selected")) {
+            String caution = null;
+            if (planned != null) {
                 TokenInfo ti = unitTokens(c.unit);
                 String source = ti.measured() ? (ti.approximate() ? "estimated" : "declared") : "unmeasured";
                 tokens = new UnitTrace.Tokens(ti.tokens(), source);
@@ -780,9 +862,10 @@ public final class KcpPlanner {
                     cost = new UnitTrace.Cost(c.payment.pricePerRequest().doubleValue(),
                             c.payment.currency(), c.payment.method());
                 }
+                caution = planned.caution();
             }
             unitTraces.add(new UnitTrace(c.unit.id(), c.unit.path(), c.unit.intent(), outcome,
-                    List.copyOf(c.gates), c.rejectedBy, score, tokens, cost, c.unit.actionScope()));
+                    List.copyOf(c.gates), c.rejectedBy, score, tokens, cost, caution, c.unit.actionScope()));
         }
 
         // Gate summary: pass/fail counts per gate across all units.
@@ -1071,18 +1154,6 @@ public final class KcpPlanner {
         } catch (NumberFormatException e) {
             return null; // JS Number("abc") is NaN → pricePerRequest undefined
         }
-    }
-
-    private static String firstNotFor(List<String> notFor, List<String> taskTerms) {
-        for (String n : notFor) {
-            String low = n.toLowerCase(Locale.ROOT);
-            for (String t : taskTerms) {
-                if (low.contains(t)) {
-                    return n;
-                }
-            }
-        }
-        return null;
     }
 
     private static String orEmpty(String s) {

@@ -140,9 +140,10 @@ class TraceDiffConformanceTest {
             String currency = co.get("currency") != null ? str(co.get("currency")) : null;
             cost = new UnitTrace.Cost(num(co.get("amount")).doubleValue(), currency, str(co.get("method")));
         }
+        String caution = u.get("caution") != null ? str(u.get("caution")) : null;
         Unit.ActionScope actionScope = u.get("action_scope") != null ? actionScopeFrom(asMap(u.get("action_scope"))) : null;
         return new UnitTrace(str(u.get("id")), str(u.get("path")), str(u.get("intent")), str(u.get("outcome")),
-                gates, rejectedBy, score, tokens, cost, actionScope);
+                gates, rejectedBy, score, tokens, cost, caution, actionScope);
     }
 
     private static Unit.ActionScope actionScopeFrom(Map<?, ?> a) {

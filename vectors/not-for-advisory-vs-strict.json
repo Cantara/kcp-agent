@@ -1,0 +1,50 @@
+{
+  "name": "not-for-advisory-vs-strict",
+  "spec": "§4.20",
+  "description": "the same not_for match demotes with not_for_strict: false and excludes with not_for_strict: true, next to an unaffected clean unit",
+  "manifest": "kcp_version: \"0.25\"\nproject: negative-routing\nversion: 1.0.0\nunits:\n  - id: clean-policy\n    path: docs/clean.md\n    intent: \"GDPR data residency guidance\"\n    audience: [agent]\n    triggers: [gdpr, residency]\n  - id: advisory-policy\n    path: docs/advisory.md\n    intent: \"GDPR data residency guidance\"\n    audience: [agent]\n    triggers: [gdpr, residency]\n    not_for: [medical advice]\n    not_for_strict: false\n  - id: strict-policy\n    path: docs/strict.md\n    intent: \"GDPR data residency guidance\"\n    audience: [agent]\n    triggers: [gdpr, residency]\n    not_for: [medical advice]\n    not_for_strict: true\n",
+  "task": "gdpr medical advice",
+  "options": {
+    "asOf": "2026-07-06",
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ]
+    }
+  },
+  "expect": {
+    "selected": [
+      {
+        "id": "clean-policy",
+        "loadEligible": true,
+        "score": 7
+      },
+      {
+        "id": "advisory-policy",
+        "loadEligible": true,
+        "score": 3
+      }
+    ],
+    "skipped": [
+      {
+        "id": "strict-policy",
+        "reason": "not_for declares it does not serve 'medical advice'"
+      }
+    ],
+    "federation": [],
+    "trust": {
+      "requiresAttestation": false,
+      "agentCanAttest": true
+    },
+    "budget": {
+      "rateTier": "default"
+    },
+    "context": {
+      "approximate": false,
+      "unmeasured": 2
+    },
+    "warnings": []
+  }
+}

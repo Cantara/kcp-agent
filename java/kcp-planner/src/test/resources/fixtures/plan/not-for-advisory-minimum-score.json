@@ -1,0 +1,16 @@
+{
+  "name": "not-for-advisory-minimum-score",
+  "manifest": "kcp_version: \"0.25\"\nproject: negative-routing\nversion: 1.0.0\nunits:\n  - id: gdpr-index\n    path: docs/index.md\n    intent: \"Reference list\"\n    audience: [agent]\n    triggers: []\n    not_for: [medical advice]\n",
+  "task": "gdpr medical",
+  "options": {
+    "asOf": "2026-07-06",
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ]
+    }
+  },
+  "expect": "{\n  \"task\": \"gdpr medical\",\n  \"manifest\": {\n    \"project\": \"negative-routing\",\n    \"version\": \"1.0.0\",\n    \"kcpVersion\": \"0.25\",\n    \"source\": \"not-for-advisory-minimum-score\"\n  },\n  \"trust\": {\n    \"requiresAttestation\": false,\n    \"agentCanAttest\": true,\n    \"note\": \"no manifest-level attestation requirement\"\n  },\n  \"asOf\": \"2026-07-06\",\n  \"options\": {\n    \"capabilities\": {\n      \"role\": \"agent\",\n      \"paymentMethods\": [\n        \"free\",\n        \"x402\"\n      ],\n      \"credentials\": []\n    },\n    \"maxUnits\": 5,\n    \"strict\": false\n  },\n  \"selected\": [\n    {\n      \"id\": \"gdpr-index\",\n      \"path\": \"docs/index.md\",\n      \"intent\": \"Reference list\",\n      \"score\": 1,\n      \"reasons\": [\n        \"id/path matches 1 term(s): [\\\"gdpr\\\"]\",\n        \"not_for advisory match 'medical advice' (matched term(s): [\\\"medical\\\"]); score demoted from 2 to 1\"\n      ],\n      \"caution\": \"not_for match: 'medical advice'\",\n      \"payment\": {\n        \"method\": \"free\",\n        \"affordable\": true\n      },\n      \"requiresAttestation\": false,\n      \"loadEligible\": true\n    }\n  ],\n  \"skipped\": [],\n  \"federation\": [],\n  \"budget\": {\n    \"rateTier\": \"default\",\n    \"perRequestCosts\": [],\n    \"note\": \"all selected units are free to load at the resolved tier.\"\n  },\n  \"context\": {\n    \"approximate\": false,\n    \"unmeasured\": 1,\n    \"note\": \"no context budget set.\"\n  },\n  \"warnings\": [],\n  \"schemaVersion\": 1,\n  \"kind\": \"plan\"\n}"
+}

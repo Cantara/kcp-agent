@@ -40,6 +40,11 @@
             "detail": "role 'agent' in [\"agent\"]"
           },
           {
+            "gate": "relevance",
+            "passed": true,
+            "detail": "score 23: intent matches 3 term(s): [\"sovereign\",\"compute\",\"award\"]; triggers match 3 term(s): [\"sovereign\",\"compute\",\"award\"]; id/path matches 1 term(s): [\"award\"]"
+          },
+          {
             "gate": "not_for",
             "passed": true,
             "detail": "no not_for declarations"
@@ -60,14 +65,9 @@
             "detail": "no supersession declared"
           },
           {
-            "gate": "relevance",
-            "passed": true,
-            "detail": "score 23: intent matches 3 term(s); triggers match 3 term(s); id/path matches 1 term(s)"
-          },
-          {
             "gate": "skill_eligibility",
             "passed": true,
-            "detail": "not a skill"
+            "detail": "not a governed procedure"
           },
           {
             "gate": "attestation",
@@ -128,6 +128,11 @@
             "detail": "role 'agent' in [\"agent\"]"
           },
           {
+            "gate": "relevance",
+            "passed": true,
+            "detail": "score 10: intent matches 2 term(s): [\"compute\",\"award\"]; triggers match 1 term(s): [\"compute\"]"
+          },
+          {
             "gate": "not_for",
             "passed": true,
             "detail": "no not_for declarations"
@@ -148,14 +153,9 @@
             "detail": "no supersession declared"
           },
           {
-            "gate": "relevance",
-            "passed": true,
-            "detail": "score 10: intent matches 2 term(s); triggers match 1 term(s)"
-          },
-          {
             "gate": "skill_eligibility",
             "passed": true,
-            "detail": "not a skill"
+            "detail": "not a governed procedure"
           },
           {
             "gate": "attestation",
@@ -216,6 +216,11 @@
             "detail": "role 'agent' in [\"agent\"]"
           },
           {
+            "gate": "relevance",
+            "passed": true,
+            "detail": "score 21: intent matches 3 term(s): [\"sovereign\",\"compute\",\"award\"]; triggers match 3 term(s): [\"sovereign\",\"compute\",\"award\"]"
+          },
+          {
             "gate": "not_for",
             "passed": true,
             "detail": "no not_for declarations"
@@ -236,14 +241,9 @@
             "detail": "no supersession declared"
           },
           {
-            "gate": "relevance",
-            "passed": true,
-            "detail": "score 21: intent matches 3 term(s); triggers match 3 term(s)"
-          },
-          {
             "gate": "skill_eligibility",
             "passed": true,
-            "detail": "not a skill"
+            "detail": "not a governed procedure"
           },
           {
             "gate": "attestation",
@@ -299,26 +299,6 @@
             "detail": "role 'agent' in [\"agent\"]"
           },
           {
-            "gate": "not_for",
-            "passed": true,
-            "detail": "no not_for declarations"
-          },
-          {
-            "gate": "temporal",
-            "passed": true,
-            "detail": "no temporal constraint"
-          },
-          {
-            "gate": "deprecated",
-            "passed": true,
-            "detail": "not deprecated"
-          },
-          {
-            "gate": "supersession",
-            "passed": true,
-            "detail": "no supersession declared"
-          },
-          {
             "gate": "relevance",
             "passed": false,
             "detail": "no task-relevance match"
@@ -334,29 +314,29 @@
         "failed": 0
       },
       {
+        "gate": "relevance",
+        "passed": 3,
+        "failed": 1
+      },
+      {
         "gate": "not_for",
-        "passed": 4,
+        "passed": 3,
         "failed": 0
       },
       {
         "gate": "temporal",
-        "passed": 4,
+        "passed": 3,
         "failed": 0
       },
       {
         "gate": "deprecated",
-        "passed": 4,
+        "passed": 3,
         "failed": 0
       },
       {
         "gate": "supersession",
-        "passed": 4,
-        "failed": 0
-      },
-      {
-        "gate": "relevance",
         "passed": 3,
-        "failed": 1
+        "failed": 0
       },
       {
         "gate": "skill_eligibility",

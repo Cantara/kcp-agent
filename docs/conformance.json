@@ -493,6 +493,14 @@
         {
           "file": "test/trace.test.ts",
           "test": "money_budget gate rejects over-budget units"
+        },
+        {
+          "file": "test/trace-json-contract.test.ts",
+          "test": "every unit has a string id and path, and gates of { gate: string, passed: boolean, detail?: string }"
+        },
+        {
+          "file": "test/trace-json-contract.test.ts",
+          "test": "exposes the same exact-term attribution in the trace gates and the embedded plan (#153)"
         }
       ]
     },

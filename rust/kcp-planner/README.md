@@ -26,15 +26,36 @@ for u in &agent_plan.selected {
 }
 ```
 
-## The 13-gate cascade
+## The gate cascade
 
 Each unit runs an ordered cascade; it is skipped at the **first** gate it fails, with the exact
 reason string the TypeScript reference emits (the "every decision is a sentence" contract is part
 of the spec):
 
-1. audience · 2. not_for · 3. temporal · 4. deprecated · 5. supersession precedence ·
-6. relevance (score 0) · 7. attestation · 8. payment · 9. access · 10. strict ·
-then, greedily by score: 11. max_units · 12. money budget · 13. context budget.
+1. audience · 2. relevance (score 0) · 3. not_for · 4. temporal · 5. deprecated ·
+6. supersession precedence · 7. skill eligibility · 8. attestation · 9. payment · 10. access ·
+11. strict · then, greedily by score: 12. max_units · 13. money budget · 14. context budget.
+
+Relevance is judged before negative routing and the temporal gates, so an irrelevant unit is
+always skipped with `no task-relevance match`, whatever else is true of it.
+
+### Term matching and `not_for`
+
+`terms()` lowercases, splits on any non-letter/digit, drops tokens of length ≤ 2 (counted in
+UTF-16 code units, like the reference's JS string `length`) and stopwords, and de-duplicates.
+The task, a unit's `intent`, its `triggers` (joined by a space), `id` + `path`, and each `not_for`
+entry all go through it, and a query term matches only a **complete, equal token** — no
+substrings, no stemming. Score = 3 × intent terms + 4 × trigger terms + 2 × id/path terms, and
+each reason names its terms: `triggers match 2 term(s): ["deploy","release"]`. The rule lives in
+one function, `term_matches_token` in `src/planner.rs`.
+
+A `not_for` entry that matches a relevant unit is **advisory** by default: the unit stays
+selected, its score is halved (floor, minimum 1) — and that demoted score drives ranking, the
+`maxUnits` cut and budget greed — with a final reason and a `caution: "not_for match: '<phrase>'"`
+on the planned unit. With `not_for_strict: true` the unit is skipped instead
+(`not_for declares it does not serve '<phrase>'`). The first matching entry in declaration order
+is the one named, verbatim. `plan()` and `trace()` share one evaluation (`evaluate_routing`), so
+they cannot disagree.
 
 ## Conformance
 
@@ -43,7 +64,7 @@ cargo test        # runs the conformance harness against ../../vectors/*.json
 ```
 
 `tests/conformance.rs` loads every vector, runs it through the planner, and deep-equals the
-outcome against `expect`. All 11 vectors pass; a new vector added to the shared corpus fails here
+outcome against `expect`. Every vector passes; a new vector added to the shared corpus fails here
 until this implementation handles it. Skip reasons, scores, budget arithmetic (6-decimal
 rounding to match `Number.toFixed(6)`), and federation decisions must all match exactly.
 

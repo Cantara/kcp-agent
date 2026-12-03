@@ -1,0 +1,43 @@
+{
+  "name": "not-for-advisory-demotion-max-units",
+  "spec": "§4.20",
+  "description": "the demoted score also decides the maxUnits cut: the demoted unit falls beyond the cap and is counted in the warning, not skipped",
+  "manifest": "kcp_version: \"0.25\"\nproject: negative-routing\nversion: 1.0.0\nunits:\n  - id: deep-dive\n    path: docs/deep.md\n    intent: \"GDPR data residency deep dive\"\n    audience: [agent]\n    triggers: [gdpr, data, residency]\n    not_for: [medical advice]\n  - id: overview\n    path: docs/overview.md\n    intent: \"GDPR data residency overview\"\n    audience: [agent]\n    triggers: [gdpr, residency]\n",
+  "task": "gdpr data residency medical",
+  "options": {
+    "asOf": "2026-07-06",
+    "maxUnits": 1,
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ]
+    }
+  },
+  "expect": {
+    "selected": [
+      {
+        "id": "overview",
+        "loadEligible": true,
+        "score": 17
+      }
+    ],
+    "skipped": [],
+    "federation": [],
+    "trust": {
+      "requiresAttestation": false,
+      "agentCanAttest": true
+    },
+    "budget": {
+      "rateTier": "default"
+    },
+    "context": {
+      "approximate": false,
+      "unmeasured": 1
+    },
+    "warnings": [
+      "1 relevant unit(s) beyond maxUnits=1 not selected"
+    ]
+  }
+}

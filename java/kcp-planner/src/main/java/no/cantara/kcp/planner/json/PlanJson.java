@@ -141,6 +141,7 @@ public final class PlanJson {
         o.put("intent", u.intent());
         o.put("score", (long) u.score());
         o.put("reasons", new ArrayList<Object>(u.reasons()));
+        putIfNotNull(o, "caution", u.caution());
         Map<String, Object> pay = new LinkedHashMap<>();
         pay.put("method", u.payment().method());
         putIfNotNull(pay, "cost", u.payment().cost());
