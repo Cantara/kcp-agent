@@ -15,9 +15,12 @@ import no.cantara.kcp.planner.model.Unit;
  * @param outcome     {@code "selected"} or {@code "skipped"} (per the canonical plan)
  * @param gates       the gate verdicts in evaluation order
  * @param rejectedBy  the gate that rejected the unit, or {@code null} for selected units
- * @param score       the relevance score when the unit passed relevance, else {@code null}
+ * @param score       the score when the unit passed relevance (the demoted score after an advisory
+ *                    {@code not_for} match; the positive score for a strict rejection), else {@code null}
  * @param tokens      token-cost attribution for selected units, else {@code null}
  * @param cost        money-cost attribution for pay-per-request selected units, else {@code null}
+ * @param caution     the advisory negative-routing annotation when {@code not_for} demoted a
+ *                    selected unit, else {@code null}
  * @param actionScope the unit's declared action scope, echoed from the manifest, or {@code null}
  */
 public record UnitTrace(
@@ -30,6 +33,7 @@ public record UnitTrace(
         Integer score,
         Tokens tokens,
         Cost cost,
+        String caution,
         Unit.ActionScope actionScope) {
 
     /**

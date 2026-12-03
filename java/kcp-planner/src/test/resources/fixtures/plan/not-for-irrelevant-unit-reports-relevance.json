@@ -1,0 +1,16 @@
+{
+  "name": "not-for-irrelevant-unit-reports-relevance",
+  "manifest": "kcp_version: \"0.25\"\nproject: negative-routing\nversion: 1.0.0\nunits:\n  - id: residency-policy\n    path: docs/residency.md\n    intent: \"GDPR data residency guidance\"\n    audience: [agent]\n    triggers: [gdpr, residency]\n    not_for: [medical advice]\n    not_for_strict: true\n  - id: clinic-faq\n    path: docs/clinic.md\n    intent: \"Medical advice FAQ\"\n    audience: [agent]\n    triggers: [medical]\n",
+  "task": "medical advice",
+  "options": {
+    "asOf": "2026-07-06",
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ]
+    }
+  },
+  "expect": "{\n  \"task\": \"medical advice\",\n  \"manifest\": {\n    \"project\": \"negative-routing\",\n    \"version\": \"1.0.0\",\n    \"kcpVersion\": \"0.25\",\n    \"source\": \"not-for-irrelevant-unit-reports-relevance\"\n  },\n  \"trust\": {\n    \"requiresAttestation\": false,\n    \"agentCanAttest\": true,\n    \"note\": \"no manifest-level attestation requirement\"\n  },\n  \"asOf\": \"2026-07-06\",\n  \"options\": {\n    \"capabilities\": {\n      \"role\": \"agent\",\n      \"paymentMethods\": [\n        \"free\",\n        \"x402\"\n      ],\n      \"credentials\": []\n    },\n    \"maxUnits\": 5,\n    \"strict\": false\n  },\n  \"selected\": [\n    {\n      \"id\": \"clinic-faq\",\n      \"path\": \"docs/clinic.md\",\n      \"intent\": \"Medical advice FAQ\",\n      \"score\": 10,\n      \"reasons\": [\n        \"intent matches 2 term(s): [\\\"medical\\\",\\\"advice\\\"]\",\n        \"triggers match 1 term(s): [\\\"medical\\\"]\"\n      ],\n      \"payment\": {\n        \"method\": \"free\",\n        \"affordable\": true\n      },\n      \"requiresAttestation\": false,\n      \"loadEligible\": true\n    }\n  ],\n  \"skipped\": [\n    {\n      \"id\": \"residency-policy\",\n      \"reason\": \"no task-relevance match\"\n    }\n  ],\n  \"federation\": [],\n  \"budget\": {\n    \"rateTier\": \"default\",\n    \"perRequestCosts\": [],\n    \"note\": \"all selected units are free to load at the resolved tier.\"\n  },\n  \"context\": {\n    \"approximate\": false,\n    \"unmeasured\": 1,\n    \"note\": \"no context budget set.\"\n  },\n  \"warnings\": [],\n  \"schemaVersion\": 1,\n  \"kind\": \"plan\"\n}"
+}

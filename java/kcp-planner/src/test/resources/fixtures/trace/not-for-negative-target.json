@@ -1,6 +1,6 @@
 {
   "name": "not-for-negative-target",
-  "manifest": "kcp_version: \"0.25\"\nproject: hr\nversion: 1.0.0\nunits:\n  - id: salary-review\n    path: hr/salary.md\n    intent: \"Annual salary review for the merger integration team\"\n    audience: [human]\n    triggers: [salary, review, merger]\n  - id: press-kit\n    path: comms/press.md\n    intent: \"Press kit for the merger announcement\"\n    audience: [agent, human]\n    triggers: [press, merger, announcement]\n    not_for: [salary negotiation]\n",
+  "manifest": "kcp_version: \"0.25\"\nproject: hr\nversion: 1.0.0\nunits:\n  - id: salary-review\n    path: hr/salary.md\n    intent: \"Annual salary review for the merger integration team\"\n    audience: [human]\n    triggers: [salary, review, merger]\n  - id: press-kit\n    path: comms/press.md\n    intent: \"Press kit for the merger announcement\"\n    audience: [agent, human]\n    triggers: [press, merger, announcement]\n    not_for: [salary negotiation]\n    not_for_strict: true\n",
   "task": "salary negotiation press",
   "options": {
     "asOf": "2026-07-06",
@@ -40,6 +40,11 @@
             "detail": "role 'human' in [\"human\"]"
           },
           {
+            "gate": "relevance",
+            "passed": true,
+            "detail": "score 9: intent matches 1 term(s): [\"salary\"]; triggers match 1 term(s): [\"salary\"]; id/path matches 1 term(s): [\"salary\"]"
+          },
+          {
             "gate": "not_for",
             "passed": true,
             "detail": "no not_for declarations"
@@ -60,14 +65,9 @@
             "detail": "no supersession declared"
           },
           {
-            "gate": "relevance",
-            "passed": true,
-            "detail": "score 9: intent matches 1 term(s); triggers match 1 term(s); id/path matches 1 term(s)"
-          },
-          {
             "gate": "skill_eligibility",
             "passed": true,
-            "detail": "not a skill"
+            "detail": "not a governed procedure"
           },
           {
             "gate": "attestation",
@@ -122,17 +122,28 @@
             "detail": "role 'human' in [\"agent\",\"human\"]"
           },
           {
+            "gate": "relevance",
+            "passed": true,
+            "detail": "score 9: intent matches 1 term(s): [\"press\"]; triggers match 1 term(s): [\"press\"]; id/path matches 1 term(s): [\"press\"]"
+          },
+          {
             "gate": "not_for",
             "passed": false,
             "detail": "not_for declares it does not serve 'salary negotiation'"
           }
         ],
-        "rejectedBy": "not_for"
+        "rejectedBy": "not_for",
+        "score": 9
       }
     ],
     "gateSummary": [
       {
         "gate": "audience",
+        "passed": 2,
+        "failed": 0
+      },
+      {
+        "gate": "relevance",
         "passed": 2,
         "failed": 0
       },
@@ -153,11 +164,6 @@
       },
       {
         "gate": "supersession",
-        "passed": 1,
-        "failed": 0
-      },
-      {
-        "gate": "relevance",
         "passed": 1,
         "failed": 0
       },

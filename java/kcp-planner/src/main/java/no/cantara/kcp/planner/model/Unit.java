@@ -18,6 +18,8 @@ import java.util.List;
  * @param authScope   the auth scope required, when access is gated
  * @param deprecated  whether the unit is deprecated (skipped outright)
  * @param notFor      negative-space phrases: tasks the unit explicitly does not serve
+ * @param notForStrict opt-in hard exclusion when a query matches {@code notFor}; absent or
+ *                     {@code false} is advisory — the unit is demoted, not excluded (§4.20)
  * @param payment     unit-level payment block (overrides the manifest default)
  * @param rateLimits  unit-level rate limits
  * @param temporal     validity window and supersession pointer
@@ -41,6 +43,7 @@ public record Unit(
         String authScope,
         Boolean deprecated,
         List<String> notFor,
+        Boolean notForStrict,
         Payment payment,
         RateLimits rateLimits,
         Temporal temporal,

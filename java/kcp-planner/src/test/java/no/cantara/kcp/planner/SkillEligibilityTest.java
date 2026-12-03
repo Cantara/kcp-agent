@@ -174,11 +174,13 @@ class SkillEligibilityTest {
             """;
 
     @Test
-    void placesSkillEligibilityAfterRelevanceAndBeforeAttestationInGateOrder() {
+    void placesScoringAndNegativeRoutingBeforeSkillEligibilityAndAttestationInGateOrder() {
         int rel = GateName.ORDER.indexOf(GateName.RELEVANCE);
+        int negative = GateName.ORDER.indexOf(GateName.NOT_FOR);
         int skill = GateName.ORDER.indexOf(GateName.SKILL_ELIGIBILITY);
         int att = GateName.ORDER.indexOf(GateName.ATTESTATION);
-        assertEquals(rel + 1, skill);
+        assertEquals(rel + 1, negative);
+        assertTrue(skill > negative);
         assertEquals(skill + 1, att);
     }
 

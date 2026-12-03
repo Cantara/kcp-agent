@@ -9,7 +9,6 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
@@ -189,16 +188,14 @@ public final class Validator {
             vocabulary.addAll(KcpPlanner.terms(tr));
         }
         for (String nf : notFor) {
-            String entry = nf.toLowerCase(Locale.ROOT);
-            Set<String> hits = new TreeSet<>();
-            for (String v : vocabulary) {
-                if (entry.contains(v)) {
-                    hits.add(v);
-                }
-            }
+            // The planner's own matching rule (exact tokens, never substrings), so the
+            // lint cannot warn about a match the runtime would not make.
+            Set<String> hits = new TreeSet<>(KcpPlanner.matchingTerms(new ArrayList<>(vocabulary), nf));
             if (!hits.isEmpty()) {
                 f.add(Finding.warning(where, "not_for '" + nf + "' contains the unit's own vocabulary ("
-                        + String.join(", ", hits) + ") — term matching will gate this unit against its most natural "
+                        + String.join(", ", hits) + ") — term matching will "
+                        + (Boolean.TRUE.equals(unit.notForStrict()) ? "exclude" : "demote")
+                        + " this unit against its most natural "
                         + "questions; name the excluded topic in its own words (e.g. \"CCPA\", \"accounting\"), never "
                         + "as a negation of this unit's topic (\"non-X\", \"outside X\")"));
             }

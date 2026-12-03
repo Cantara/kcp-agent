@@ -62,11 +62,14 @@ Each unit runs the same 13 gates, in order; the first that fails skips the unit 
 verbatim, human-readable reason (the "every decision is a sentence" contract):
 
 1. `audience` — role-based filtering
-2. `not_for` — negative-space exclusion
-3. `temporal` — `valid_from` / `valid_until` date gating
-4. `deprecated`
-5. `supersession` — `superseded_by` with an active-successor check (spec §4.22)
-6. `relevance` — term scoring (intent ×3, triggers ×4, id/path ×2)
+2. `relevance` — exact whole-token term scoring (intent ×3, triggers ×4, id/path ×2 per
+   distinct task term; no stemming or substring matching — the reasons name the terms)
+3. `not_for` — negative routing, also by exact token. Advisory by default: the unit stays
+   selected with its score halved (floor, minimum 1) and a `caution`; with
+   `not_for_strict: true` it is skipped
+4. `temporal` — `valid_from` / `valid_until` date gating
+5. `deprecated`
+6. `supersession` — `superseded_by` with an active-successor check (spec §4.22)
 7. `attestation` — trust-layer gating
 8. `payment` — economic affordability
 9. `access` — credential requirements

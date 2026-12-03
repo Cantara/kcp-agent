@@ -40,6 +40,11 @@
             "detail": "role 'agent' in [\"agent\"]"
           },
           {
+            "gate": "relevance",
+            "passed": true,
+            "detail": "score 23: intent matches 3 term(s): [\"deploy\",\"release\",\"production\"]; triggers match 3 term(s): [\"deploy\",\"release\",\"production\"]; id/path matches 1 term(s): [\"deploy\"]"
+          },
+          {
             "gate": "not_for",
             "passed": true,
             "detail": "no not_for declarations"
@@ -58,11 +63,6 @@
             "gate": "supersession",
             "passed": true,
             "detail": "no supersession declared"
-          },
-          {
-            "gate": "relevance",
-            "passed": true,
-            "detail": "score 23: intent matches 3 term(s); triggers match 3 term(s); id/path matches 1 term(s)"
           },
           {
             "gate": "skill_eligibility",
@@ -133,6 +133,11 @@
             "detail": "role 'agent' in [\"agent\"]"
           },
           {
+            "gate": "relevance",
+            "passed": true,
+            "detail": "score 14: intent matches 2 term(s): [\"deploy\",\"production\"]; triggers match 2 term(s): [\"deploy\",\"production\"]"
+          },
+          {
             "gate": "not_for",
             "passed": true,
             "detail": "no not_for declarations"
@@ -151,11 +156,6 @@
             "gate": "supersession",
             "passed": true,
             "detail": "no supersession declared"
-          },
-          {
-            "gate": "relevance",
-            "passed": true,
-            "detail": "score 14: intent matches 2 term(s); triggers match 2 term(s)"
           },
           {
             "gate": "skill_eligibility",
@@ -211,6 +211,11 @@
         "failed": 0
       },
       {
+        "gate": "relevance",
+        "passed": 2,
+        "failed": 0
+      },
+      {
         "gate": "not_for",
         "passed": 2,
         "failed": 0
@@ -227,11 +232,6 @@
       },
       {
         "gate": "supersession",
-        "passed": 2,
-        "failed": 0
-      },
-      {
-        "gate": "relevance",
         "passed": 2,
         "failed": 0
       },
