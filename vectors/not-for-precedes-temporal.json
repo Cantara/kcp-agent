@@ -1,0 +1,43 @@
+{
+  "name": "not-for-precedes-temporal",
+  "spec": "§4.20",
+  "description": "negative routing is applied before the temporal gate: a strict match on an expired unit reports not_for, an advisory match reports the expiry",
+  "manifest": "kcp_version: \"0.25\"\nproject: negative-routing\nversion: 1.0.0\nunits:\n  - id: strict-expired\n    path: docs/strict.md\n    intent: \"GDPR data residency guidance\"\n    audience: [agent]\n    triggers: [gdpr, residency]\n    not_for: [medical advice]\n    not_for_strict: true\n    temporal:\n      valid_until: \"2026-07-01\"\n  - id: advisory-expired\n    path: docs/advisory.md\n    intent: \"GDPR data residency guidance\"\n    audience: [agent]\n    triggers: [gdpr, residency]\n    not_for: [medical advice]\n    temporal:\n      valid_until: \"2026-07-01\"\n",
+  "task": "gdpr medical advice",
+  "options": {
+    "asOf": "2026-07-06",
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ]
+    }
+  },
+  "expect": {
+    "selected": [],
+    "skipped": [
+      {
+        "id": "strict-expired",
+        "reason": "not_for declares it does not serve 'medical advice'"
+      },
+      {
+        "id": "advisory-expired",
+        "reason": "expired 2026-07-01"
+      }
+    ],
+    "federation": [],
+    "trust": {
+      "requiresAttestation": false,
+      "agentCanAttest": true
+    },
+    "budget": {
+      "rateTier": "default"
+    },
+    "context": {
+      "approximate": false,
+      "unmeasured": 0
+    },
+    "warnings": []
+  }
+}

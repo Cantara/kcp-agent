@@ -167,6 +167,157 @@ units:
     triggers: [deploy, rollback, production]
 `;
 
+// ── negative routing (§4.20): not_for is advisory (demote), not_for_strict excludes ──
+const NEGATIVE = `kcp_version: "0.25"
+project: negative-routing
+version: 1.0.0
+units:
+  - id: clean-policy
+    path: docs/clean.md
+    intent: "GDPR data residency guidance"
+    audience: [agent]
+    triggers: [gdpr, residency]
+  - id: advisory-policy
+    path: docs/advisory.md
+    intent: "GDPR data residency guidance"
+    audience: [agent]
+    triggers: [gdpr, residency]
+    not_for: [medical advice]
+    not_for_strict: false
+  - id: strict-policy
+    path: docs/strict.md
+    intent: "GDPR data residency guidance"
+    audience: [agent]
+    triggers: [gdpr, residency]
+    not_for: [medical advice]
+    not_for_strict: true
+`;
+
+const NEGATIVE_ADVISORY = `kcp_version: "0.25"
+project: negative-routing
+version: 1.0.0
+units:
+  - id: clean-policy
+    path: docs/clean.md
+    intent: "GDPR data residency guidance"
+    audience: [agent]
+    triggers: [gdpr, residency]
+  - id: advisory-policy
+    path: docs/advisory.md
+    intent: "GDPR data residency guidance"
+    audience: [agent]
+    triggers: [gdpr, residency]
+    not_for: [medical advice]
+`;
+
+const NEGATIVE_REORDER = `kcp_version: "0.25"
+project: negative-routing
+version: 1.0.0
+units:
+  - id: deep-dive
+    path: docs/deep.md
+    intent: "GDPR data residency deep dive"
+    audience: [agent]
+    triggers: [gdpr, data, residency]
+    not_for: [medical advice]
+  - id: overview
+    path: docs/overview.md
+    intent: "GDPR data residency overview"
+    audience: [agent]
+    triggers: [gdpr, residency]
+`;
+
+const NEGATIVE_ENTRIES = `kcp_version: "0.25"
+project: negative-routing
+version: 1.0.0
+units:
+  - id: strict-policy
+    path: docs/strict.md
+    intent: "GDPR data residency guidance"
+    audience: [agent]
+    triggers: [gdpr, residency]
+    not_for: [billing disputes, Medical Advice, legal advice]
+    not_for_strict: true
+`;
+
+const NEGATIVE_IRRELEVANT = `kcp_version: "0.25"
+project: negative-routing
+version: 1.0.0
+units:
+  - id: residency-policy
+    path: docs/residency.md
+    intent: "GDPR data residency guidance"
+    audience: [agent]
+    triggers: [gdpr, residency]
+    not_for: [medical advice]
+    not_for_strict: true
+  - id: clinic-faq
+    path: docs/clinic.md
+    intent: "Medical advice FAQ"
+    audience: [agent]
+    triggers: [medical]
+`;
+
+const NEGATIVE_MINIMUM = `kcp_version: "0.25"
+project: negative-routing
+version: 1.0.0
+units:
+  - id: gdpr-index
+    path: docs/index.md
+    intent: "Reference list"
+    audience: [agent]
+    triggers: []
+    not_for: [medical advice]
+`;
+
+const NEGATIVE_TEMPORAL = `kcp_version: "0.25"
+project: negative-routing
+version: 1.0.0
+units:
+  - id: strict-expired
+    path: docs/strict.md
+    intent: "GDPR data residency guidance"
+    audience: [agent]
+    triggers: [gdpr, residency]
+    not_for: [medical advice]
+    not_for_strict: true
+    temporal:
+      valid_until: "2026-07-01"
+  - id: advisory-expired
+    path: docs/advisory.md
+    intent: "GDPR data residency guidance"
+    audience: [agent]
+    triggers: [gdpr, residency]
+    not_for: [medical advice]
+    temporal:
+      valid_until: "2026-07-01"
+`;
+
+// ── gate order: relevance is judged before temporal / deprecated (§15.11) ──────
+const RELEVANCE_ORDER = `kcp_version: "0.25"
+project: newsroom
+version: 1.0.0
+units:
+  - id: award-story
+    path: stories/award.md
+    intent: "The sovereign compute award decision"
+    audience: [agent]
+    triggers: [sovereign, compute, award]
+  - id: old-weather
+    path: misc/weather.md
+    intent: "Local weather forecast"
+    audience: [agent]
+    triggers: [weather, forecast]
+    temporal:
+      valid_until: "2026-07-01"
+  - id: retired-faq
+    path: misc/faq.md
+    intent: "Frequently asked questions"
+    audience: [agent]
+    triggers: [faq]
+    deprecated: true
+`;
+
 const cap = (extra = {}) => ({ role: 'agent', paymentMethods: ['free', 'x402'], ...extra });
 
 // ── the corpus ───────────────────────────────────────────────────────────────
@@ -209,6 +360,35 @@ const inputs = [
 
   { name: 'skill-eligibility-strict-reject', spec: '§4.3a', description: 'without an explicit eligibility grant, --strict fails closed and skips the kind: skill unit entirely',
     manifest: SKILLS, task: 'how do I deploy a release to production?', options: { strict: true, asOf: '2026-07-06', capabilities: cap() } },
+
+
+  // ── negative routing (#152/#153, §4.20) ────────────────────────────────────
+  { name: 'not-for-advisory-demotes', spec: '§4.20', description: 'a not_for match without not_for_strict is advisory: the unit stays selected with its score halved (floor) and ranks below its clean twin',
+    manifest: NEGATIVE_ADVISORY, task: 'gdpr medical advice', options: { asOf: '2026-07-06', capabilities: cap() } },
+
+  { name: 'not-for-advisory-demotion-reorders', spec: '§4.20', description: 'advisory demotion applies before ranking: the unit with the higher positive score ends below a clean unit',
+    manifest: NEGATIVE_REORDER, task: 'gdpr data residency medical', options: { asOf: '2026-07-06', capabilities: cap() } },
+
+  { name: 'not-for-advisory-demotion-max-units', spec: '§4.20', description: 'the demoted score also decides the maxUnits cut: the demoted unit falls beyond the cap and is counted in the warning, not skipped',
+    manifest: NEGATIVE_REORDER, task: 'gdpr data residency medical', options: { asOf: '2026-07-06', maxUnits: 1, capabilities: cap() } },
+
+  { name: 'not-for-advisory-minimum-score', spec: '§4.20', description: 'the lowest positive score (one id/path term, 2) is demoted to 1 and the unit stays selected',
+    manifest: NEGATIVE_MINIMUM, task: 'gdpr medical', options: { asOf: '2026-07-06', capabilities: cap() } },
+
+  { name: 'not-for-advisory-vs-strict', spec: '§4.20', description: 'the same not_for match demotes with not_for_strict: false and excludes with not_for_strict: true, next to an unaffected clean unit',
+    manifest: NEGATIVE, task: 'gdpr medical advice', options: { asOf: '2026-07-06', capabilities: cap() } },
+
+  { name: 'not-for-strict-first-entry-named', spec: '§4.20', description: 'the exclusion names the first not_for entry (declaration order) that matches, verbatim, matched case-insensitively',
+    manifest: NEGATIVE_ENTRIES, task: 'gdpr legal advice medical', options: { asOf: '2026-07-06', capabilities: cap() } },
+
+  { name: 'not-for-irrelevant-unit-reports-relevance', spec: '§4.20', description: 'relevance is judged before negative routing: a unit with no positive match is skipped for relevance even when its strict not_for matches',
+    manifest: NEGATIVE_IRRELEVANT, task: 'medical advice', options: { asOf: '2026-07-06', capabilities: cap() } },
+
+  { name: 'not-for-precedes-temporal', spec: '§4.20', description: 'negative routing is applied before the temporal gate: a strict match on an expired unit reports not_for, an advisory match reports the expiry',
+    manifest: NEGATIVE_TEMPORAL, task: 'gdpr medical advice', options: { asOf: '2026-07-06', capabilities: cap() } },
+
+  { name: 'relevance-precedes-temporal', spec: '§15.11', description: 'relevance is judged before the temporal and deprecated gates: an irrelevant expired or deprecated unit is skipped for relevance',
+    manifest: RELEVANCE_ORDER, task: 'sovereign compute award', options: { asOf: '2026-07-06', capabilities: cap() } },
 ];
 
 const dir = path.join(ROOT, 'vectors');

@@ -1,0 +1,45 @@
+{
+  "name": "not-for-irrelevant-unit-reports-relevance",
+  "spec": "§4.20",
+  "description": "relevance is judged before negative routing: a unit with no positive match is skipped for relevance even when its strict not_for matches",
+  "manifest": "kcp_version: \"0.25\"\nproject: negative-routing\nversion: 1.0.0\nunits:\n  - id: residency-policy\n    path: docs/residency.md\n    intent: \"GDPR data residency guidance\"\n    audience: [agent]\n    triggers: [gdpr, residency]\n    not_for: [medical advice]\n    not_for_strict: true\n  - id: clinic-faq\n    path: docs/clinic.md\n    intent: \"Medical advice FAQ\"\n    audience: [agent]\n    triggers: [medical]\n",
+  "task": "medical advice",
+  "options": {
+    "asOf": "2026-07-06",
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ]
+    }
+  },
+  "expect": {
+    "selected": [
+      {
+        "id": "clinic-faq",
+        "loadEligible": true,
+        "score": 10
+      }
+    ],
+    "skipped": [
+      {
+        "id": "residency-policy",
+        "reason": "no task-relevance match"
+      }
+    ],
+    "federation": [],
+    "trust": {
+      "requiresAttestation": false,
+      "agentCanAttest": true
+    },
+    "budget": {
+      "rateTier": "default"
+    },
+    "context": {
+      "approximate": false,
+      "unmeasured": 1
+    },
+    "warnings": []
+  }
+}

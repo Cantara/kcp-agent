@@ -1,0 +1,49 @@
+{
+  "name": "relevance-precedes-temporal",
+  "spec": "§15.11",
+  "description": "relevance is judged before the temporal and deprecated gates: an irrelevant expired or deprecated unit is skipped for relevance",
+  "manifest": "kcp_version: \"0.25\"\nproject: newsroom\nversion: 1.0.0\nunits:\n  - id: award-story\n    path: stories/award.md\n    intent: \"The sovereign compute award decision\"\n    audience: [agent]\n    triggers: [sovereign, compute, award]\n  - id: old-weather\n    path: misc/weather.md\n    intent: \"Local weather forecast\"\n    audience: [agent]\n    triggers: [weather, forecast]\n    temporal:\n      valid_until: \"2026-07-01\"\n  - id: retired-faq\n    path: misc/faq.md\n    intent: \"Frequently asked questions\"\n    audience: [agent]\n    triggers: [faq]\n    deprecated: true\n",
+  "task": "sovereign compute award",
+  "options": {
+    "asOf": "2026-07-06",
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ]
+    }
+  },
+  "expect": {
+    "selected": [
+      {
+        "id": "award-story",
+        "loadEligible": true,
+        "score": 23
+      }
+    ],
+    "skipped": [
+      {
+        "id": "old-weather",
+        "reason": "no task-relevance match"
+      },
+      {
+        "id": "retired-faq",
+        "reason": "no task-relevance match"
+      }
+    ],
+    "federation": [],
+    "trust": {
+      "requiresAttestation": false,
+      "agentCanAttest": true
+    },
+    "budget": {
+      "rateTier": "default"
+    },
+    "context": {
+      "approximate": false,
+      "unmeasured": 1
+    },
+    "warnings": []
+  }
+}

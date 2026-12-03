@@ -1,0 +1,45 @@
+{
+  "name": "not-for-advisory-demotes",
+  "spec": "§4.20",
+  "description": "a not_for match without not_for_strict is advisory: the unit stays selected with its score halved (floor) and ranks below its clean twin",
+  "manifest": "kcp_version: \"0.25\"\nproject: negative-routing\nversion: 1.0.0\nunits:\n  - id: clean-policy\n    path: docs/clean.md\n    intent: \"GDPR data residency guidance\"\n    audience: [agent]\n    triggers: [gdpr, residency]\n  - id: advisory-policy\n    path: docs/advisory.md\n    intent: \"GDPR data residency guidance\"\n    audience: [agent]\n    triggers: [gdpr, residency]\n    not_for: [medical advice]\n",
+  "task": "gdpr medical advice",
+  "options": {
+    "asOf": "2026-07-06",
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ]
+    }
+  },
+  "expect": {
+    "selected": [
+      {
+        "id": "clean-policy",
+        "loadEligible": true,
+        "score": 7
+      },
+      {
+        "id": "advisory-policy",
+        "loadEligible": true,
+        "score": 3
+      }
+    ],
+    "skipped": [],
+    "federation": [],
+    "trust": {
+      "requiresAttestation": false,
+      "agentCanAttest": true
+    },
+    "budget": {
+      "rateTier": "default"
+    },
+    "context": {
+      "approximate": false,
+      "unmeasured": 2
+    },
+    "warnings": []
+  }
+}
