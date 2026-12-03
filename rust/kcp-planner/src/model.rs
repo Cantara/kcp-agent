@@ -58,6 +58,10 @@ pub struct Unit {
     pub deprecated: Option<bool>,
     #[serde(default)]
     pub not_for: Vec<String>,
+    /// Opt-in hard exclusion when a query matches `not_for`; absent/false is
+    /// advisory — the unit is demoted, not excluded (§4.20).
+    #[serde(default)]
+    pub not_for_strict: Option<bool>,
     #[serde(default)]
     pub payment: Option<Payment>,
     #[serde(default)]

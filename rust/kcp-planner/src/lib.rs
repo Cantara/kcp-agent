@@ -61,7 +61,7 @@ pub use format::{format_diff, format_plan, format_trace, format_validation, Colo
 pub use json::{plan_to_json, plan_to_value, trace_to_json, versioned};
 pub use model::{parse_manifest, Manifest, Unit};
 pub use plan_io::plan_from_artifact;
-pub use planner::{plan, score_unit, terms, AgentPlan, PlanOptions};
+pub use planner::{evaluate_routing, plan, score_unit, terms, AgentPlan, PlanOptions, RoutingEvaluation, ScoreResult};
 pub use trace::{trace, trace_outcome, DecisionTrace, GateName, TraceOutcome, GATE_ORDER};
 pub use validate::{validate_location, validate_manifest, Finding, ValidationReport};
 pub use verify::{verify_manifest_text, SignatureResult};

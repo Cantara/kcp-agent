@@ -1,0 +1,131 @@
+{
+  "name": "not-for-strict-first-entry-named",
+  "manifest": "kcp_version: \"0.25\"\nproject: negative-routing\nversion: 1.0.0\nunits:\n  - id: strict-policy\n    path: docs/strict.md\n    intent: \"GDPR data residency guidance\"\n    audience: [agent]\n    triggers: [gdpr, residency]\n    not_for: [billing disputes, Medical Advice, legal advice]\n    not_for_strict: true\n",
+  "task": "gdpr legal advice medical",
+  "options": {
+    "asOf": "2026-07-06",
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ]
+    }
+  },
+  "expect": {
+    "taskTerms": [
+      "gdpr",
+      "legal",
+      "advice",
+      "medical"
+    ],
+    "asOf": "2026-07-06",
+    "capabilities": {
+      "role": "agent",
+      "paymentMethods": [
+        "free",
+        "x402"
+      ],
+      "credentials": []
+    },
+    "units": [
+      {
+        "id": "strict-policy",
+        "path": "docs/strict.md",
+        "intent": "GDPR data residency guidance",
+        "outcome": "skipped",
+        "gates": [
+          {
+            "gate": "audience",
+            "passed": true,
+            "detail": "role 'agent' in [\"agent\"]"
+          },
+          {
+            "gate": "relevance",
+            "passed": true,
+            "detail": "score 7: intent matches 1 term(s): [\"gdpr\"]; triggers match 1 term(s): [\"gdpr\"]"
+          },
+          {
+            "gate": "not_for",
+            "passed": false,
+            "detail": "not_for declares it does not serve 'Medical Advice'"
+          }
+        ],
+        "rejectedBy": "not_for",
+        "score": 7
+      }
+    ],
+    "gateSummary": [
+      {
+        "gate": "audience",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "relevance",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "gate": "not_for",
+        "passed": 0,
+        "failed": 1
+      },
+      {
+        "gate": "temporal",
+        "passed": 0,
+        "failed": 0
+      },
+      {
+        "gate": "deprecated",
+        "passed": 0,
+        "failed": 0
+      },
+      {
+        "gate": "supersession",
+        "passed": 0,
+        "failed": 0
+      },
+      {
+        "gate": "skill_eligibility",
+        "passed": 0,
+        "failed": 0
+      },
+      {
+        "gate": "attestation",
+        "passed": 0,
+        "failed": 0
+      },
+      {
+        "gate": "payment",
+        "passed": 0,
+        "failed": 0
+      },
+      {
+        "gate": "access",
+        "passed": 0,
+        "failed": 0
+      },
+      {
+        "gate": "strict",
+        "passed": 0,
+        "failed": 0
+      },
+      {
+        "gate": "max_units",
+        "passed": 0,
+        "failed": 0
+      },
+      {
+        "gate": "money_budget",
+        "passed": 0,
+        "failed": 0
+      },
+      {
+        "gate": "context_budget",
+        "passed": 0,
+        "failed": 0
+      }
+    ]
+  }
+}

@@ -107,6 +107,8 @@ pub struct PlannedUnit {
     pub intent: String,
     pub score: i64,
     pub reasons: Vec<String>,
+    /// Advisory negative-routing annotation (§4.20), e.g. `not_for match: 'end-user login'`.
+    pub caution: Option<String>,
     pub payment: PaymentPlan,
     pub requires_attestation: bool,
     pub load_eligible: bool,
@@ -186,50 +188,169 @@ const STOPWORDS: &[&str] = &[
     "this", "that", "with", "my", "our", "can", "should", "will", "be", "get", "getting",
 ];
 
-/// Tokenize a task/text into matchable terms — lowercased, split on any
-/// non-letter/digit boundary (Unicode-aware), ≤ 2-char and stopwords dropped.
+/// Tokenize task/metadata text into distinct matchable terms — lowercased, split on
+/// any non-letter/digit boundary (Unicode-aware), ≤ 2-unit tokens and stopwords
+/// dropped, de-duplicated (the first occurrence wins, so a repeated query word cannot
+/// inflate a score). Shared with `validate` so lint and planning use the same tokens.
+///
+/// Token length is measured in UTF-16 code units, because the reference filters on
+/// the JavaScript string `length`: a token of one supplementary-plane letter plus one
+/// BMP letter has length 3 there (and is kept), while it is only 2 `char`s.
 pub fn terms(task: &str) -> Vec<String> {
-    task.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| t.chars().count() > 2 && !STOPWORDS.contains(t))
-        .map(|t| t.to_string())
-        .collect()
+    let lower = task.to_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    for token in lower.split(|c: char| !c.is_alphanumeric()) {
+        if token.encode_utf16().count() > 2 && !STOPWORDS.contains(&token) && !out.iter().any(|seen| seen == token) {
+            out.push(token.to_string());
+        }
+    }
+    out
 }
 
-/// Score a unit against task terms — intent (+3), trigger (+4, bidirectional
-/// substring), id/path (+2). Returns the score and the per-signal reasons.
-pub fn score_unit(unit: &Unit, task_terms: &[String]) -> (i64, Vec<String>) {
-    let intent = unit.intent.to_lowercase();
-    let triggers: Vec<String> = unit.triggers.iter().map(|t| t.to_lowercase()).collect();
-    let id_path = format!("{} {}", unit.id, unit.path).to_lowercase();
+/// THE MATCHING RULE: does a query term match a metadata token? Today a term matches
+/// only a complete, equal token — no stemming, no fuzzy matching, no substring
+/// aliasing (an inflected form must be declared explicitly in `triggers`). Both sides
+/// come out of [`terms`], so they are already lowercased. Every positive and negative
+/// routing decision goes through this one predicate (via [`matching_terms`]); a change
+/// of rule — e.g. whole tokens plus a suffix allow-list — belongs here and nowhere else.
+fn term_matches_token(query_term: &str, text_token: &str) -> bool {
+    query_term == text_token
+}
 
-    let (mut intent_hits, mut trigger_hits, mut id_hits) = (0i64, 0i64, 0i64);
-    for t in task_terms {
-        if intent.contains(t) {
-            intent_hits += 1;
-        }
-        if triggers.iter().any(|tr| tr.contains(t) || t.contains(tr)) {
-            trigger_hits += 1;
-        }
-        if id_path.contains(t) {
-            id_hits += 1;
+/// The distinct query terms that match a token of `text`, in query order.
+fn matching_terms(task_terms: &[String], text: &str) -> Vec<String> {
+    let text_tokens = terms(text);
+    let mut out: Vec<String> = Vec::new();
+    for term in task_terms {
+        let term = term.to_lowercase();
+        if !out.contains(&term) && text_tokens.iter().any(|token| term_matches_token(&term, token)) {
+            out.push(term);
         }
     }
-    let mut score = 0i64;
+    out
+}
+
+/// Which query terms matched which field — the attribution behind a score.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ScoreAttribution {
+    pub intent: Vec<String>,
+    pub triggers: Vec<String>,
+    pub id_path: Vec<String>,
+}
+
+/// A unit's positive score, the per-signal reasons, and the matched terms.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScoreResult {
+    pub score: i64,
+    pub reasons: Vec<String>,
+    pub matches: ScoreAttribution,
+}
+
+/// The negative-routing (`not_for`) decision for a unit whose positive score is above 0.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NegativeRoutingDecision {
+    /// The first `not_for` entry (declaration order) that matched, verbatim.
+    pub phrase: String,
+    pub matched_terms: Vec<String>,
+    /// True when `not_for_strict: true` turns the match into an exclusion.
+    pub strict: bool,
+    pub detail: String,
+    /// Set on an advisory match only: `not_for match: '<phrase>'`.
+    pub caution: Option<String>,
+}
+
+/// Positive + negative routing for one unit. `score`/`reasons` are the effective
+/// values (demoted on an advisory `not_for` match); `base_*` are the positive ones.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoutingEvaluation {
+    pub score: i64,
+    pub reasons: Vec<String>,
+    pub matches: ScoreAttribution,
+    pub base_score: i64,
+    pub base_reasons: Vec<String>,
+    pub negative: Option<NegativeRoutingDecision>,
+}
+
+/// Score a unit against task terms using complete tokens — intent (+3 per distinct
+/// term), triggers (+4, all triggers joined by a space), id + " " + path (+2). Each
+/// reason names the contributing terms in query order, JSON-encoded.
+pub fn score_unit(unit: &Unit, task_terms: &[String]) -> ScoreResult {
+    let matches = ScoreAttribution {
+        intent: matching_terms(task_terms, &unit.intent),
+        triggers: matching_terms(task_terms, &unit.triggers.join(" ")),
+        id_path: matching_terms(task_terms, &format!("{} {}", unit.id, unit.path)),
+    };
+    let score = (matches.intent.len() * 3 + matches.triggers.len() * 4 + matches.id_path.len() * 2) as i64;
     let mut reasons = Vec::new();
-    if intent_hits > 0 {
-        score += intent_hits * 3;
-        reasons.push(format!("intent matches {} term(s)", intent_hits));
+    if !matches.intent.is_empty() {
+        reasons.push(format!("intent matches {} term(s): {}", matches.intent.len(), json_arr(&matches.intent)));
     }
-    if trigger_hits > 0 {
-        score += trigger_hits * 4;
-        reasons.push(format!("triggers match {} term(s)", trigger_hits));
+    if !matches.triggers.is_empty() {
+        reasons.push(format!("triggers match {} term(s): {}", matches.triggers.len(), json_arr(&matches.triggers)));
     }
-    if id_hits > 0 {
-        score += id_hits * 2;
-        reasons.push(format!("id/path matches {} term(s)", id_hits));
+    if !matches.id_path.is_empty() {
+        reasons.push(format!("id/path matches {} term(s): {}", matches.id_path.len(), json_arr(&matches.id_path)));
     }
-    (score, reasons)
+    ScoreResult { score, reasons, matches }
+}
+
+/// Canonical positive + negative routing evaluation, shared by `plan()` and `trace()`
+/// so score, term attribution, demotion, and strict exclusion cannot drift (a port of
+/// the reference's `evaluateRouting`). The first `not_for` entry in declaration order
+/// with at least one matching query term wins. Negative routing applies only when the
+/// positive score is above 0. An advisory match halves the score (floor, minimum 1)
+/// and adds a final reason; `not_for_strict: true` makes the match an exclusion and
+/// leaves the score at its base value.
+pub fn evaluate_routing(unit: &Unit, task_terms: &[String]) -> RoutingEvaluation {
+    let positive = score_unit(unit, task_terms);
+    let hit = unit.not_for.iter().find_map(|entry| {
+        let matched = matching_terms(task_terms, entry);
+        if matched.is_empty() {
+            None
+        } else {
+            Some((entry.clone(), matched))
+        }
+    });
+    let base_score = positive.score;
+    let base_reasons = positive.reasons.clone();
+    let (phrase, matched_terms) = match hit {
+        Some(h) if base_score > 0 => h,
+        _ => {
+            return RoutingEvaluation { score: base_score, reasons: positive.reasons, matches: positive.matches, base_score, base_reasons, negative: None };
+        }
+    };
+
+    if unit.not_for_strict == Some(true) {
+        let detail = format!("not_for declares it does not serve '{}'", phrase);
+        return RoutingEvaluation {
+            score: base_score,
+            reasons: positive.reasons,
+            matches: positive.matches,
+            base_score,
+            base_reasons,
+            negative: Some(NegativeRoutingDecision { phrase, matched_terms, strict: true, detail, caution: None }),
+        };
+    }
+
+    let score = (base_score / 2).max(1);
+    let detail = format!(
+        "not_for advisory match '{}' (matched term(s): {}); score demoted from {} to {}",
+        phrase,
+        json_arr(&matched_terms),
+        base_score,
+        score
+    );
+    let mut reasons = positive.reasons;
+    reasons.push(detail.clone());
+    let caution = Some(format!("not_for match: '{}'", phrase));
+    RoutingEvaluation {
+        score,
+        reasons,
+        matches: positive.matches,
+        base_score,
+        base_reasons,
+        negative: Some(NegativeRoutingDecision { phrase, matched_terms, strict: false, detail, caution }),
+    }
 }
 
 // ── temporal ─────────────────────────────────────────────────────────────────
@@ -312,18 +433,22 @@ pub fn plan(manifest: &Manifest, task: &str, options: &PlanOptions) -> AgentPlan
             });
             continue;
         }
-        // 2. not_for
-        if let Some(nf) = unit.not_for.iter().find(|n| {
-            let low = n.to_lowercase();
-            task_terms.iter().any(|t| low.contains(t))
-        }) {
-            skipped.push(SkippedUnit {
-                id: unit.id.clone(),
-                reason: format!("not_for declares it does not serve '{}'", nf),
-            });
+        // 2. relevance, 3. not_for — score first, then apply negative routing before
+        // the temporal gates. evaluate_routing is also the trace's sole source for
+        // these decisions, so plan and trace cannot drift.
+        let routing = evaluate_routing(unit, &task_terms);
+        if routing.base_score == 0 {
+            skipped.push(SkippedUnit { id: unit.id.clone(), reason: "no task-relevance match".to_string() });
             continue;
         }
-        // 3. temporal
+        if let Some(negative) = routing.negative.as_ref().filter(|n| n.strict) {
+            skipped.push(SkippedUnit { id: unit.id.clone(), reason: negative.detail.clone() });
+            continue;
+        }
+        let caution = routing.negative.as_ref().and_then(|n| n.caution.clone());
+        let score = routing.score;
+        let mut reasons = routing.reasons;
+        // 4. temporal
         match temporal_status(unit, &as_of) {
             TemporalStatus::Future => {
                 skipped.push(SkippedUnit {
@@ -347,23 +472,17 @@ pub fn plan(manifest: &Manifest, task: &str, options: &PlanOptions) -> AgentPlan
             }
             TemporalStatus::Active => {}
         }
-        // 4. deprecated
+        // 5. deprecated
         if unit.deprecated == Some(true) {
             skipped.push(SkippedUnit { id: unit.id.clone(), reason: "deprecated".to_string() });
             continue;
         }
-        // 5. supersession precedence
+        // 6. supersession precedence
         if let Some(successor) = selectable_successor(unit, manifest, &as_of, &caps.role) {
             skipped.push(SkippedUnit {
                 id: unit.id.clone(),
                 reason: format!("superseded by {} (successor active)", successor),
             });
-            continue;
-        }
-        // 6. relevance
-        let (score, mut reasons) = score_unit(unit, &task_terms);
-        if score == 0 {
-            skipped.push(SkippedUnit { id: unit.id.clone(), reason: "no task-relevance match".to_string() });
             continue;
         }
         // 7. skill_eligibility — a governed procedure/skill (kind: skill) fails
@@ -411,6 +530,7 @@ pub fn plan(manifest: &Manifest, task: &str, options: &PlanOptions) -> AgentPlan
             intent: unit.intent.clone(),
             score,
             reasons,
+            caution,
             payment,
             requires_attestation: unit_requires_attestation,
             load_eligible,

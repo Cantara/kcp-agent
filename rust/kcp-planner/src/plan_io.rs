@@ -34,6 +34,7 @@ pub fn plan_from_artifact(text: &str) -> Result<AgentPlan, String> {
                     intent: u.get("intent").and_then(|x| x.as_str()).unwrap_or("").to_string(),
                     score: u.get("score").and_then(|x| x.as_i64()).unwrap_or(0),
                     reasons: Vec::new(),
+                    caution: u.get("caution").and_then(|x| x.as_str()).map(str::to_string),
                     payment: PaymentPlan { method: "free".to_string(), cost: None, price_per_request: None, currency: None, affordable: true },
                     requires_attestation: false,
                     load_eligible: u.get("loadEligible").and_then(|x| x.as_bool()).unwrap_or(false),

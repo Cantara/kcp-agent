@@ -115,12 +115,13 @@ fn eligible_but_superseded_skill_is_skipped_by_supersession() {
 }
 
 #[test]
-fn gate_order_places_skill_eligibility_after_relevance_before_attestation() {
-    let rel = GATE_ORDER.iter().position(|g| *g == GateName::Relevance).unwrap();
-    let skill = GATE_ORDER.iter().position(|g| *g == GateName::SkillEligibility).unwrap();
-    let att = GATE_ORDER.iter().position(|g| *g == GateName::Attestation).unwrap();
-    assert_eq!(skill, rel + 1);
-    assert_eq!(att, skill + 1);
+fn gate_order_places_skill_eligibility_after_supersession_before_attestation() {
+    // Relevance is judged right after audience (#153), so the skill gate now follows
+    // supersession — the last of the hard pre-selection gates.
+    let pos = |gate: GateName| GATE_ORDER.iter().position(|g| *g == gate).unwrap();
+    assert_eq!(pos(GateName::Relevance), pos(GateName::Audience) + 1);
+    assert_eq!(pos(GateName::SkillEligibility), pos(GateName::Supersession) + 1);
+    assert_eq!(pos(GateName::Attestation), pos(GateName::SkillEligibility) + 1);
 }
 
 #[test]
