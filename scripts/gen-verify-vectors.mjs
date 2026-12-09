@@ -18,13 +18,39 @@
 //
 //   npm run build && node scripts/gen-verify-vectors.mjs
 
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { createPrivateKey, sign as edSign } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { verifyResolved } = await import(pathToFileURL(path.join(ROOT, "dist", "verify.js")).href);
+const { isAlgorithmImplemented } = await import(pathToFileURL(path.join(ROOT, "dist", "signature-registry.js")).href);
+
+// Port 3 (design-v1.md §1.8): "The generator ... refuses to run (non-zero
+// exit, clear message) on a runtime where the self-test fails, so a corpus
+// can never be frozen from Node 22." The hybrid vectors below need a real
+// self-test pass to generate correct `expect` outcomes.
+if (!isAlgorithmImplemented("ML-DSA-65-Ed25519")) {
+  console.error(
+    "gen-verify-vectors.mjs: ML-DSA-65-Ed25519 is not implemented in this runtime (Node >= 24.8 required) " +
+      "— refusing to (re)generate the hybrid vectors/verify corpus from a runtime that would freeze wrong answers."
+  );
+  process.exit(1);
+}
+
+// One real hybrid vector, taken from the vendored, externally-produced
+// corpus — kcp-agent has no ML-DSA signer (design-v1.md §1.8: "Hybrid ones
+// are NOT made by kcp-agent: ML-DSA signing is randomized and kcp-agent has
+// no signer"). Reusing the SAME named vector the self-test itself uses
+// (src/signature-selftest.ts) keeps this generator's own dependency on the
+// vendored corpus to exactly one vector.
+const HYBRID_FIXTURE = JSON.parse(readFileSync(path.join(ROOT, "vectors", "signature", "ml-dsa-65-ed25519.json"), "utf8"));
+const HYBRID_VALID = HYBRID_FIXTURE.vectors.find((v) => v.name === "kcp-valid");
+if (!HYBRID_VALID) throw new Error("vectors/signature/ml-dsa-65-ed25519.json has no 'kcp-valid' vector");
+const HYBRID_TEXT = Buffer.from(HYBRID_VALID.message_b64, "base64").toString("utf8");
+const HYBRID_PUBLIC_KEY = HYBRID_VALID.public_key; // base64, full composite SPKI DER, 2005 bytes
+const HYBRID_SIGNATURE = HYBRID_VALID.signature; // base64, full composite signature, 3373 bytes
 
 // ── fixed test keypairs (ed25519, SPKI/PKCS8 DER, base64) ──────────────────────
 const KEYS = {
@@ -500,7 +526,7 @@ const inputs = [
   {
     name: "registry-additional-unsupported-algorithm-not-dropped",
     description:
-      "REGISTRY profile: a genuine top-level EdDSA signature verifies; an additional entry names an algorithm this runtime's registry doesn't implement (ML-DSA-65-Ed25519 is vendored data but not yet claimed by src/signature-registry.ts's REGISTRY — that is Port 3) — it is reported as unsupported in `additional`, never silently dropped (RFC-0032 §6.3), and does not change the overall verified status",
+      "REGISTRY profile: a genuine top-level EdDSA signature verifies; an additional entry names an algorithm no row in this runtime's registry has ever heard of (not ML-DSA-65-Ed25519 — Port 3 claims that row for real now; see the Port-3 hybrid vectors below for its own unsupported-on-this-runtime case, registry-dual-eddsa-and-hybrid-additional's expect_if_unsupported) — it is reported as unsupported in `additional`, never silently dropped (RFC-0032 §6.3), and does not change the overall verified status",
     text: TEXT,
     material: {
       rawSignature: envelope({
@@ -510,8 +536,8 @@ const inputs = [
         signature: signWith("A", TEXT),
         additional_signatures: [
           {
-            key_id: "future-hybrid-key",
-            algorithm: "ML-DSA-65-Ed25519",
+            key_id: "future-algorithm-key",
+            algorithm: "rsa-9999", // genuinely unregistered by any row, now and always
             public_key: KEYS.B.pub, // placeholder; never decoded — the row isn't found before that
             signature: signWith("B", TEXT), // placeholder, same reason
           },
@@ -612,6 +638,98 @@ const inputs = [
       schemeHint: "ed25519",
     },
   },
+  // ── Port 3: the ML-DSA-65-Ed25519 hybrid row (pqc-design/design-v1.md
+  // §1.6 "Port 3"; RFC-0033 §4-§6) ───────────────────────────────────────
+  // These four cases all sign HYBRID_TEXT (the exact message the vendored
+  // vectors/signature/ml-dsa-65-ed25519.json 'kcp-valid' vector's ML-DSA/
+  // Ed25519 signature was produced over), because kcp-agent has no ML-DSA
+  // signer of its own (design-v1.md §1.8) — HYBRID_PUBLIC_KEY/HYBRID_SIGNATURE
+  // are that vector's real, externally-produced bytes, reused verbatim.
+  // Each carries `expect_if_unsupported` (design-v1.md §1.8): the outcome
+  // this same core produces when the hybrid row's self-test fails (e.g.
+  // Node < 24.8) — test/verify-vectors.test.ts picks between `expect` and
+  // `expect_if_unsupported` based on the ACTUAL runtime it is running on.
+  {
+    name: "registry-hybrid-only-verified",
+    description:
+      "REGISTRY profile, Port 3: a top-level ML-DSA-65-Ed25519 (hybrid-only) signature verifies on its own — algorithm/quantumSafe populated for the hybrid row",
+    text: HYBRID_TEXT,
+    material: {
+      rawSignature: envelope({
+        key_id: "hybrid-key",
+        algorithm: "ML-DSA-65-Ed25519",
+        public_key: HYBRID_PUBLIC_KEY,
+        signature: HYBRID_SIGNATURE,
+        additional_signatures: [],
+      }),
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: null,
+    },
+    expectIfUnsupportedAlgorithm: "ML-DSA-65-Ed25519",
+  },
+  {
+    name: "registry-dual-eddsa-and-hybrid-additional",
+    description:
+      "REGISTRY profile, Port 3 (RFC-0033 §5.2 'dual'): a top-level EdDSA signature plus a genuinely verifying ML-DSA-65-Ed25519 additional signature — RFC-0033 R3's point made concrete: without a pinned hybrid key, the result is driven by the EdDSA top level (algorithm 'EdDSA', quantumSafe false) exactly as if the hybrid weren't there, while `additional` still reports the hybrid candidate's own outcome",
+    text: HYBRID_TEXT,
+    material: {
+      rawSignature: envelope({
+        key_id: "top-key",
+        algorithm: "EdDSA",
+        public_key: KEYS.A.pub,
+        signature: signWith("A", HYBRID_TEXT),
+        additional_signatures: [
+          { key_id: "hybrid-key", algorithm: "ML-DSA-65-Ed25519", public_key: HYBRID_PUBLIC_KEY, signature: HYBRID_SIGNATURE },
+        ],
+      }),
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: null,
+    },
+    expectIfUnsupportedAlgorithm: "ML-DSA-65-Ed25519",
+  },
+  {
+    name: "registry-pinned-hybrid-key-verified",
+    description:
+      "REGISTRY profile, Port 3, Decision D3: a pinned hybrid key matching the top-level candidate's own algorithm and key bytes grants standing — verified '(pinned key)', algorithm/quantumSafe report the hybrid row (RFC-0033 §6.1's quantum-safe-pin equivalent, design-v1.md §4 point 1)",
+    text: HYBRID_TEXT,
+    material: {
+      rawSignature: envelope({
+        key_id: "hybrid-key",
+        algorithm: "ML-DSA-65-Ed25519",
+        public_key: HYBRID_PUBLIC_KEY,
+        signature: HYBRID_SIGNATURE,
+        additional_signatures: [],
+      }),
+      declaredKey: null,
+      pinnedKey: HYBRID_PUBLIC_KEY,
+      manifestKeyId: null,
+      schemeHint: null,
+    },
+    expectIfUnsupportedAlgorithm: "ML-DSA-65-Ed25519",
+  },
+  {
+    name: "registry-pinned-hybrid-key-downgrade-is-invalid",
+    description:
+      "REGISTRY profile, Port 3 (RFC-0033 T13, design-v1.md §1.4 rule 3): a pinned hybrid key, but the envelope offers only an EdDSA signature (the attacker-controlled downgrade case) — invalid, never silently accepted on the weaker algorithm just because a genuine EdDSA signature is present; same outcome whether or not this runtime implements the hybrid row (the pinned algorithm never has a candidate to check at all), so this is the one Port-3 case with no expect_if_unsupported variant",
+    text: HYBRID_TEXT,
+    material: {
+      rawSignature: envelope({
+        key_id: "top-key",
+        algorithm: "EdDSA",
+        public_key: KEYS.A.pub,
+        signature: signWith("A", HYBRID_TEXT),
+        additional_signatures: [],
+      }),
+      declaredKey: null,
+      pinnedKey: HYBRID_PUBLIC_KEY,
+      manifestKeyId: null,
+      schemeHint: null,
+    },
+  },
 ];
 
 function toMaterialArg(v) {
@@ -625,6 +743,16 @@ mkdirSync(dir, { recursive: true });
 for (const v of inputs) {
   const implemented = v.implementedReturnsFalse ? () => false : undefined;
   v.expect = await verifyResolved(v.text, toMaterialArg(v), implemented);
+  // Port 3 (design-v1.md §1.8): "Every vector that touches the hybrid row
+  // carries both outcomes from the first PR that adds it." Computed by
+  // running the SAME core with a predicate that turns just that one
+  // algorithm off — never by hand-writing a second expectation.
+  if (v.expectIfUnsupportedAlgorithm) {
+    const alg = v.expectIfUnsupportedAlgorithm;
+    delete v.expectIfUnsupportedAlgorithm;
+    const forcedOff = (name) => name !== alg;
+    v.expect_if_unsupported = { [alg]: await verifyResolved(v.text, toMaterialArg(v), forcedOff) };
+  }
   writeFileSync(path.join(dir, `${v.name}.json`), JSON.stringify(v, null, 2) + "\n");
 }
 console.log(`wrote ${inputs.length} vectors to vectors/verify/`);

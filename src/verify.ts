@@ -72,6 +72,7 @@ import {
   REGISTRY,
   CONSTRUCTIONS,
   isRowImplemented,
+  isAlgorithmImplemented,
   findRow,
   verifyCandidate,
   type AlgorithmImplemented,
@@ -634,5 +635,11 @@ export async function verifyManifestText(
     }
   }
 
-  return verifyResolved(text, material);
+  // Port 3 (design-v1.md §1.1): production code always passes the REAL
+  // self-test result, never the `() => true` default `verifyResolved` uses
+  // when a caller omits this argument (only test/*-vectors.test.ts and the
+  // generators pass a stand-in predicate deliberately). EdDSA ignores this
+  // entirely (`isRowImplemented` hardcodes it); this is what lets the hybrid
+  // row's capability be decided for real.
+  return verifyResolved(text, material, isAlgorithmImplemented);
 }

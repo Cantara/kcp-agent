@@ -16,14 +16,33 @@ permissions:
   contents: read
 
 jobs:
+  # Port 3 (pqc-design/design-v1.md §1.6, §3.1; RFC-0033 §12.1): the
+  # ML-DSA-65-Ed25519 hybrid row needs Node >= 24.8 for node:crypto's ML-DSA
+  # support to honour the primitive `context` option correctly. Node 22
+  # (this repo's long-standing floor) must keep working — the row's
+  # three-step self-test (src/signature-registry.ts) is what makes it report
+  # "not implemented" there instead of silently mis-verifying, never a crash
+  # — so both matrix legs run the exact same steps and the exact same test
+  # suite. The >= 24.8 leg is what actually exercises the real hybrid
+  # cryptography (test/signature-mldsa-vectors.test.ts's 26 vendored vectors
+  # and mutation tests skip themselves on a runtime where the self-test
+  # fails); the 22 leg is what proves the self-test's negative detection
+  # genuinely works, not just that it's never exercised.
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Bare major versions, same convention this file already uses
+        # elsewhere (the `publish` job below pins `24`): resolves to the
+        # latest release of that major, comfortably >= 24.8 for `node`.
+        node: [22, 24]
     steps:
       - uses: actions/checkout@v4
       - run: ./scripts/check-nul-bytes.sh
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm run build
