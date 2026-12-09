@@ -49,6 +49,19 @@
 // `REGISTRY` constant is untouched by this PR): the hybrid
 // ML-DSA-65+Ed25519 row is Port 3's addition, reachable only through this
 // same strict path once it exists.
+//
+// Port 2b (design-v1.md "grace period" decision, 2026-12-09) adds a grace
+// period on top of Port 2's classification: an ordinary, single-signature
+// EdDSA envelope (no `additional_signatures`) still goes through
+// `verifyLegacyProfile` below exactly as Port 2 left it — classification and
+// LEGACY's own status/detail logic are unchanged — but that envelope is now
+// ALSO evaluated against RFC-0032 §3.3's strict rules
+// (`gracePeriodWarningsFor`, ./signature-envelope.js). A violation never
+// changes `status`/`detail` (so none of `vectors/verify/*.json`'s frozen
+// values move); it is surfaced as the new, optional `SignatureResult.warnings`
+// instead. See `./signature-envelope.js`'s `classifyProfile` doc for the
+// full rationale and `GRACE_PERIOD_ENDS_IN_VERSION` for when this is meant to
+// end.
 
 import { readFileSync } from "node:fs";
 import { dirname, join, isAbsolute } from "node:path";
@@ -67,6 +80,7 @@ import {
 import {
   classifyProfile,
   parseEnvelopeStrict,
+  gracePeriodWarningsFor,
   type ParsedEnvelope,
   type AdditionalSignatureEntry,
 } from "./signature-envelope.js";
@@ -96,6 +110,15 @@ export interface SignatureResult {
    *  entry the envelope declares, in envelope order — never silently
    *  dropped (RFC-0032 §6.3). */
   additional?: AdditionalSignatureStatus[];
+  /** RFC-0032 §3.3 grace period (design-v1.md "grace period" decision,
+   *  2026-12-09; ./signature-envelope.js's `gracePeriodWarningsFor`), LEGACY
+   *  profile only: present (and non-empty) exactly when an ordinary
+   *  single-signature EdDSA envelope that verified cryptographically also
+   *  violates one of RFC-0032 §3.3's strict-parsing rules. Never changes
+   *  `status`/`detail` — see `signature-envelope.ts`'s `classifyProfile` doc
+   *  for why. Additive and optional so every pre-existing exact-match test
+   *  assertion that doesn't check for this field keeps passing unmodified. */
+  warnings?: string[];
 }
 
 export interface VerifyOptions {
@@ -324,7 +347,18 @@ async function verifyLegacyProfile(
   if (isRowImplemented(eddsaRow, implemented)) {
     for (const candidate of candidates) {
       if (await construction(key, sigBytes, enc.encode(candidate))) {
-        return { status: "verified", detail: `ed25519 signature verified (${via})`, keyId };
+        // Grace period (design-v1.md "grace period" decision): the
+        // cryptographic signature verifies, so status/detail are exactly
+        // today's — but the same envelope is also checked against RFC-0032
+        // §3.3's strict rules, and a violation is surfaced as a warning
+        // rather than silently left unreported.
+        const warnings = gracePeriodWarningsFor(rawSig);
+        return {
+          status: "verified",
+          detail: `ed25519 signature verified (${via})`,
+          keyId,
+          ...(warnings ? { warnings } : {}),
+        };
       }
     }
   }

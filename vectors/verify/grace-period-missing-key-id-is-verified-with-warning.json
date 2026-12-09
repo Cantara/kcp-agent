@@ -1,0 +1,19 @@
+{
+  "name": "grace-period-missing-key-id-is-verified-with-warning",
+  "description": "grace period: an ordinary, single-signature EdDSA envelope with no key_id (today's common real-world shape — exactly what the pre-existing envelope-algorithm-case-insensitive-eddsa.json etc. already pin) still reports 'verified', unchanged — but now carries a warnings entry naming RFC-0032 §3.3 rule 6 (missing key_id), which strict REGISTRY parsing would reject",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (envelope key)",
+    "warnings": [
+      "RFC-0032 §3.3 rule 6: key_id is absent, not a string, or empty — will be rejected as malformed starting a future kcp-agent version (target not yet decided)"
+    ]
+  }
+}

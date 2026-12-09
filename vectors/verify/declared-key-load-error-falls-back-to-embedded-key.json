@@ -13,6 +13,9 @@
   },
   "expect": {
     "status": "verified",
-    "detail": "ed25519 signature verified (declared key)"
+    "detail": "ed25519 signature verified (declared key)",
+    "warnings": [
+      "RFC-0032 §3.3 rule 6: key_id is absent, not a string, or empty — will be rejected as malformed starting a future kcp-agent version (target not yet decided)"
+    ]
   }
 }

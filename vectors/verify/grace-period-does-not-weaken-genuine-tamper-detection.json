@@ -1,0 +1,16 @@
+{
+  "name": "grace-period-does-not-weaken-genuine-tamper-detection",
+  "description": "grace period does NOT soften real crypto-failure detection: this envelope has the exact same RFC-0032 §3.3 rule 6 violation (no key_id) as the two vectors above, but its signature is over different bytes than the ones presented (genuinely tampered) — still 'invalid', with no warnings field at all, exactly as LEGACY reported this case before the grace period existed",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\ntampered: true\n",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "invalid",
+    "detail": "ed25519 signature does not match manifest bytes"
+  }
+}

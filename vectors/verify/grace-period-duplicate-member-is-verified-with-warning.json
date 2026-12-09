@@ -1,0 +1,19 @@
+{
+  "name": "grace-period-duplicate-member-is-verified-with-warning",
+  "description": "grace period: an ordinary, single-signature EdDSA envelope that repeats a top-level member name (here: algorithm, twice — RFC-0032 §3.3 rule 5) still reports 'verified', unchanged, with a warnings entry naming the duplicate-member rule — proving the grace period evaluates every §3.3 rule on this path, not only the missing-key_id case",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"EdDSA\",\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (envelope key)",
+    "warnings": [
+      "RFC-0032 §3.3 rule 5: a member name appears twice — will be rejected as malformed starting a future kcp-agent version (target not yet decided)"
+    ]
+  }
+}

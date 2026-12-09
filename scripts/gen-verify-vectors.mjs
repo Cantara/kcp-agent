@@ -561,6 +561,57 @@ const inputs = [
       schemeHint: null,
     },
   },
+  // ── Port 2b: RFC-0032 §3.3 grace period (pqc-design/design-v1.md "grace
+  // period" decision, 2026-12-09) — src/signature-envelope.ts's
+  // `gracePeriodWarningsFor`, called from src/verify.ts's
+  // `verifyLegacyProfile`. These are LEGACY-profile envelopes (no
+  // `additional_signatures` member, so classifyProfile() still routes them
+  // here, exactly as Port 2 left it) that ALSO violate an RFC-0032 §3.3
+  // strict-parsing rule. The grace period's whole point: `status`/`detail`
+  // must be byte-identical to what LEGACY has always produced for this
+  // shape — only the additive `warnings` field is new.
+  {
+    name: "grace-period-missing-key-id-is-verified-with-warning",
+    description:
+      "grace period: an ordinary, single-signature EdDSA envelope with no key_id (today's common real-world shape — exactly what the pre-existing envelope-algorithm-case-insensitive-eddsa.json etc. already pin) still reports 'verified', unchanged — but now carries a warnings entry naming RFC-0032 §3.3 rule 6 (missing key_id), which strict REGISTRY parsing would reject",
+    text: TEXT,
+    material: {
+      rawSignature: envelope({ algorithm: "EdDSA", public_key: KEYS.A.pub, signature: signWith("A", TEXT) }),
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: "ed25519",
+    },
+  },
+  {
+    name: "grace-period-duplicate-member-is-verified-with-warning",
+    description:
+      "grace period: an ordinary, single-signature EdDSA envelope that repeats a top-level member name (here: algorithm, twice — RFC-0032 §3.3 rule 5) still reports 'verified', unchanged, with a warnings entry naming the duplicate-member rule — proving the grace period evaluates every §3.3 rule on this path, not only the missing-key_id case",
+    text: TEXT,
+    material: {
+      // Hand-written, not JSON.stringify(...): a JS object literal cannot
+      // express a duplicate key. No additional_signatures member at all, so
+      // classifyProfile() routes this to LEGACY, not REGISTRY.
+      rawSignature: `{"algorithm":"EdDSA","algorithm":"EdDSA","public_key":${JSON.stringify(KEYS.A.pub)},"signature":${JSON.stringify(signWith("A", TEXT))}}`,
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: "ed25519",
+    },
+  },
+  {
+    name: "grace-period-does-not-weaken-genuine-tamper-detection",
+    description:
+      "grace period does NOT soften real crypto-failure detection: this envelope has the exact same RFC-0032 §3.3 rule 6 violation (no key_id) as the two vectors above, but its signature is over different bytes than the ones presented (genuinely tampered) — still 'invalid', with no warnings field at all, exactly as LEGACY reported this case before the grace period existed",
+    text: TEXT + "tampered: true\n",
+    material: {
+      rawSignature: envelope({ algorithm: "EdDSA", public_key: KEYS.A.pub, signature: signWith("A", TEXT) }),
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: "ed25519",
+    },
+  },
 ];
 
 function toMaterialArg(v) {
