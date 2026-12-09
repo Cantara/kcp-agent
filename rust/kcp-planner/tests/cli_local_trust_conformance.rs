@@ -173,6 +173,7 @@ fn signature_block(o: &Output) -> serde_json::Value {
 }
 
 /// The hybrid public key carried by the example's additional signature.
+#[cfg(feature = "verify-ed25519")]
 fn sealed_hybrid_key() -> String {
     let sig = std::fs::read_to_string(examples_dir().join("sealed-hybrid/knowledge.yaml.sig")).expect("read sealed-hybrid signature");
     let envelope: serde_json::Value = serde_json::from_str(&sig).expect("envelope json");
@@ -258,7 +259,7 @@ fn dual_signed_manifest_with_one_hybrid_component_flipped_is_invalid() {
     }
 }
 
-#[cfg(not(feature = "verify-mldsa"))]
+#[cfg(all(feature = "verify-ed25519", not(feature = "verify-mldsa")))]
 #[test]
 fn dual_signed_manifest_reports_the_unchecked_hybrid_signature_in_json() {
     let sealed_hybrid = examples_dir().join("sealed-hybrid");
@@ -277,7 +278,7 @@ fn dual_signed_manifest_reports_the_unchecked_hybrid_signature_in_json() {
     );
 }
 
-#[cfg(not(feature = "verify-mldsa"))]
+#[cfg(all(feature = "verify-ed25519", not(feature = "verify-mldsa")))]
 #[test]
 fn pinned_hybrid_key_is_never_reported_verified_without_an_ml_dsa_verifier() {
     // This build has no ML-DSA construction. Pinning the hybrid key asks for a

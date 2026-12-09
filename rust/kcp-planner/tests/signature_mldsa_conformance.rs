@@ -822,3 +822,104 @@ fn a_row_the_construction_cannot_honour_verifies_nothing() {
         assert!(!run(row), "{}: must not verify", what);
     }
 }
+
+// ── 7. dispatch and component lengths, on rows production does not have ──────
+
+/// `verify_candidate` hands the construction the row OF THE TABLE IT WAS GIVEN,
+/// and the construction takes its application context from that row — not from
+/// the production table, and not from a constant. Shown with RFC 10073's own
+/// Appendix E vectors, which are valid under RFC 10073's contexts: a table whose
+/// hybrid row carries that context verifies them (and refuses KCP's vectors),
+/// while the production table does the opposite.
+#[test]
+fn dispatch_hands_the_hybrid_construction_the_row_of_the_table_it_was_given() {
+    let real = *hybrid_row();
+    let kcp = vector("kcp-valid");
+    let through = |table: &[SignatureAlgorithmRow<'_>], algorithm: &str, v: &Vector| {
+        let candidate = Candidate { algorithm, public_key: &v.public_key, signature: &v.signature };
+        verify_candidate(table, &candidate, &v.message, &|_| true)
+    };
+    assert!(through(REGISTRY, HYBRID, &kcp));
+
+    for name in ["rfc10073-empty-context", "rfc10073-with-context"] {
+        let v = vector(name);
+        assert!(v.expect_valid && v.context != KCP_CONTEXT, "{} is valid under a context that is not KCP's", name);
+        let context = std::str::from_utf8(&v.context).expect("the vector's context is text");
+        let params: Vec<(&str, ParamValue<'_>)> = real.params.iter().map(|&(k, value)| if k == "context" { (k, ParamValue::Str(context)) } else { (k, value) }).collect();
+        assert_ne!(params.as_slice(), real.params, "the synthetic row differs from the production row");
+
+        // Same name as the production row, other context: only the table differs.
+        let same_name = [SignatureAlgorithmRow { params: &params, ..real }];
+        assert!(through(&same_name, HYBRID, &v), "{}: verifies through a table whose row carries its context", name);
+        assert!(!through(&same_name, HYBRID, &kcp), "{}: a KCP signature does not verify under that row", name);
+        assert!(!through(REGISTRY, HYBRID, &v), "{}: and the production table still refuses it", name);
+
+        // A name production does not have at all, next to the real row.
+        let renamed = [real, SignatureAlgorithmRow { name: "KCP-TEST-HYBRID-OTHER-CONTEXT", params: &params, ..real }];
+        assert!(through(&renamed, "KCP-TEST-HYBRID-OTHER-CONTEXT", &v), "{}", name);
+        assert!(!through(&renamed, "KCP-TEST-HYBRID-OTHER-CONTEXT", &kcp), "{}", name);
+        assert!(through(&renamed, HYBRID, &kcp), "{}", name);
+        assert!(!through(&renamed, HYBRID, &v), "{}", name);
+        // The predicate is asked about the row's own name.
+        let candidate = Candidate { algorithm: "KCP-TEST-HYBRID-OTHER-CONTEXT", public_key: &v.public_key, signature: &v.signature };
+        assert!(!verify_candidate(&renamed, &candidate, &v.message, &|algorithm| algorithm == HYBRID), "{}", name);
+        assert!(verify_candidate(&renamed, &candidate, &v.message, &|algorithm| algorithm == "KCP-TEST-HYBRID-OTHER-CONTEXT"), "{}", name);
+    }
+}
+
+/// An ML-DSA component of any length but ML-DSA-65's is `false` for that
+/// component — never "nothing to check, so fine". Each row below is
+/// self-consistent (its component lengths add up to its totals), so the
+/// construction really reaches the two calls, and the Ed25519 half is a genuine
+/// signature over the right `M'`: accepting would be accepting on Ed25519 alone.
+#[test]
+fn an_ml_dsa_component_of_the_wrong_length_never_verifies_on_ed25519_alone() {
+    let mut rng = Rng(0x004c_454e);
+    let kp = keypair(&mut rng);
+    let message = rng.bytes(64);
+    let real = *hybrid_row();
+    let m_prime = oracle_m_prime(KCP_CONTEXT, &message).expect("context fits");
+    let ed25519_public_key = &kp.public_key[SPKI_PREFIX_LEN + MLDSA_PK_LEN..];
+    let ed25519_signature = kp.ed25519_component(&m_prime);
+    assert!(oracle_ed25519_verify(ed25519_public_key, &m_prime, &ed25519_signature), "the Ed25519 half is genuinely valid");
+    let real_mldsa_key = &kp.public_key[SPKI_PREFIX_LEN..SPKI_PREFIX_LEN + MLDSA_PK_LEN];
+    let real_mldsa_signature = kp.mldsa_component(&m_prime, LABEL);
+    // Sanity: with ML-DSA-65's own lengths, these very components verify.
+    assert!(production(&kp.public_key, &message, &[real_mldsa_signature.as_slice(), ed25519_signature.as_slice()].concat()));
+
+    // (what, ML-DSA key length, ML-DSA signature length)
+    let cases: [(&str, usize, usize); 9] = [
+        ("key one byte short", MLDSA_PK_LEN - 1, MLDSA_SIG_LEN),
+        ("key one byte long", MLDSA_PK_LEN + 1, MLDSA_SIG_LEN),
+        ("signature one byte short", MLDSA_PK_LEN, MLDSA_SIG_LEN - 1),
+        ("signature one byte long", MLDSA_PK_LEN, MLDSA_SIG_LEN + 1),
+        ("both one byte short", MLDSA_PK_LEN - 1, MLDSA_SIG_LEN - 1),
+        ("ML-DSA-44's lengths", 1312, 2420),
+        ("ML-DSA-87's lengths", 2592, 4627),
+        ("tiny", 10, 10),
+        ("empty", 0, 0),
+    ];
+    for (what, mldsa_key_len, mldsa_signature_len) in cases {
+        // Real ML-DSA bytes as far as they go, then padding.
+        let resize = |bytes: &[u8], n: usize| bytes.iter().copied().chain(std::iter::repeat(0x5a)).take(n).collect::<Vec<u8>>();
+        let public_key = [&kp.public_key[..SPKI_PREFIX_LEN], &resize(real_mldsa_key, mldsa_key_len), ed25519_public_key].concat();
+        let signature = [resize(&real_mldsa_signature, mldsa_signature_len), ed25519_signature.clone()].concat();
+        let params: Vec<(&str, ParamValue<'_>)> = real
+            .params
+            .iter()
+            .map(|&(k, value)| match k {
+                "mldsa_public_key_len" => (k, ParamValue::Int(mldsa_key_len as u64)),
+                "mldsa_signature_len" => (k, ParamValue::Int(mldsa_signature_len as u64)),
+                _ => (k, value),
+            })
+            .collect();
+        let row = SignatureAlgorithmRow { public_key_len: public_key.len(), signature_len: signature.len(), params: &params, ..real };
+        assert_eq!(row.public_key_len, SPKI_PREFIX_LEN + mldsa_key_len + 32, "{}: the row is self-consistent", what);
+        assert_eq!(row.signature_len, mldsa_signature_len + 64, "{}: the row is self-consistent", what);
+
+        assert!(!verify_rfc10073_mldsa_ed25519(&row, &public_key, &signature, &message, None), "{}: must not verify", what);
+        assert!(!verify_rfc10073_mldsa_ed25519(&row, &public_key, &signature, &message, Some(KCP_CONTEXT)), "{}: must not verify", what);
+        let candidate = Candidate { algorithm: HYBRID, public_key: &public_key, signature: &signature };
+        assert!(!verify_candidate(&[row], &candidate, &message, &|_| true), "{}: must not verify through dispatch", what);
+    }
+}

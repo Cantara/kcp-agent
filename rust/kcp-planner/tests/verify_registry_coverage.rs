@@ -367,6 +367,101 @@ fn registry_wrong_length_key_or_signature_names_the_encoding() {
     }
 }
 
+/// The same for a HYBRID top level, in a runtime that implements the row: a key
+/// or signature that is not the row's registered length is an encoding failure,
+/// reported as such — not as a cryptographic mismatch. Runs in every build: with
+/// the row turned on by the predicate, and (with `verify-mldsa`) through the real
+/// one.
+#[test]
+fn registry_hybrid_top_level_of_the_wrong_length_names_the_encoding() {
+    let detail = "ML-DSA-65-Ed25519 key or signature does not have the registered encoding";
+    let implemented = |text: &str, m: &ResolvedMaterial| verify_resolved(text, m, &|_| true);
+
+    let (text, sig, _) = vector("registry-hybrid-only-verified");
+    for pointer in ["/signature", "/public_key"] {
+        let mut e = envelope(&sig);
+        let member = e.pointer_mut(pointer).unwrap();
+        *member = json!(drop_last_byte(member.as_str().unwrap()));
+        assert_result(&implemented(&text, &material(&e.to_string())), "invalid", detail, "hybrid-key");
+        #[cfg(feature = "verify-mldsa")]
+        assert_result(&verify(&text, &material(&e.to_string())), "invalid", detail, "hybrid-key");
+    }
+
+    // An EdDSA envelope relabelled as the hybrid: EdDSA-sized key and signature
+    // under the hybrid's name.
+    let (text, sig, _) = vector("registry-dual-eddsa-verified");
+    // (Without its additional signatures: RFC-0032 §6.2 rule 1 refuses them under
+    // a non-EdDSA top level before any length is looked at.)
+    let mut relabelled = envelope(&sig);
+    relabelled.as_object_mut().unwrap().remove("additional_signatures");
+    assert_eq!(verify(&text, &material(&relabelled.to_string())).status, "verified", "still a valid EdDSA envelope before relabelling");
+    relabelled["algorithm"] = json!(HYBRID);
+    assert_result(&implemented(&text, &material(&relabelled.to_string())), "invalid", detail, "top-key");
+    #[cfg(feature = "verify-mldsa")]
+    assert_result(&verify(&text, &material(&relabelled.to_string())), "invalid", detail, "top-key");
+}
+
+// ── REGISTRY profile: pinned-key classification (Decision D3 rule 1) ─────────
+
+/// A pinned key is classified by its EXACT registered encoding — the row's SPKI
+/// prefix AND the row's length, both — with the raw 32-byte Ed25519 key as the
+/// only carve-out. A key that has one without the other is in no registered
+/// encoding: `unverifiable`, never matched against the envelope as if it were a
+/// key of that row.
+#[test]
+fn registry_pinned_key_must_have_both_the_rows_prefix_and_the_rows_length() {
+    let detail = "cannot import public key: unrecognized public key encoding";
+
+    // The hybrid row.
+    let (text, sig) = example("sealed-hybrid");
+    let hybrid_key = envelope(&sig)["additional_signatures"][0]["public_key"].as_str().unwrap().to_string();
+    let hybrid_bytes = base64_decode(&hybrid_key);
+    assert_eq!(hybrid_bytes.len(), 2005);
+    let hybrid_cases = [
+        ("right prefix, one byte short", drop_last_byte(&hybrid_key)),
+        ("right prefix, one byte long", base64_encode(&[hybrid_bytes.as_slice(), &[0u8]].concat())),
+        ("right prefix, prefix only", base64_encode(&hybrid_bytes[..21])),
+        ("right length, first prefix byte changed", flip_bit(&hybrid_key)),
+        ("right length, last prefix byte changed", {
+            let mut bytes = hybrid_bytes.clone();
+            bytes[20] ^= 1;
+            base64_encode(&bytes)
+        }),
+    ];
+    for (what, key) in &hybrid_cases {
+        let result = verify(&text, &pinned(&sig, key));
+        assert_eq!((result.status.as_str(), result.detail.as_str()), ("unverifiable", detail), "hybrid key, {}", what);
+        assert_result(&result, "unverifiable", detail, "sealed-hybrid-eddsa-2026");
+        let result = verify_without_hybrid(&text, &pinned(&sig, key));
+        assert_eq!((result.status.as_str(), result.detail.as_str()), ("unverifiable", detail), "hybrid key, {}, hybrid off", what);
+    }
+
+    // The EdDSA row.
+    let (text, sig, _) = vector("registry-dual-eddsa-verified");
+    let top_key = envelope(&sig)["public_key"].as_str().unwrap().to_string();
+    let top_bytes = base64_decode(&top_key);
+    assert_eq!(top_bytes.len(), 44);
+    assert_eq!(verify(&text, &pinned(&sig, &top_key)).status, "verified", "the untouched key has standing");
+    // The raw 32-byte form IS classified (as an EdDSA key — the carve-out), so it
+    // is not `unverifiable`; it is compared byte for byte with the envelope's
+    // SubjectPublicKeyInfo and matches none.
+    let raw_pinned = verify(&text, &pinned(&sig, &base64_encode(&raw_key(&top_key))));
+    assert_result(&raw_pinned, "invalid", "pinned EdDSA key does not match any signature in the envelope", "top-key");
+    let eddsa_cases = [
+        ("right prefix, one byte short", drop_last_byte(&top_key)),
+        ("right prefix, one byte long", base64_encode(&[top_bytes.as_slice(), &[0u8]].concat())),
+        ("right length, X25519 prefix", wrap(X25519_SPKI_PREFIX, &raw_key(&top_key))),
+        ("right length, first prefix byte changed", flip_bit(&top_key)),
+        ("raw key, one byte long", base64_encode(&[raw_key(&top_key).as_slice(), &[0u8]].concat())),
+        ("raw key, one byte short", base64_encode(&raw_key(&top_key)[..31])),
+    ];
+    for (what, key) in &eddsa_cases {
+        let result = verify(&text, &pinned(&sig, key));
+        assert_eq!((result.status.as_str(), result.detail.as_str()), ("unverifiable", detail), "EdDSA key, {}", what);
+        assert_result(&result, "unverifiable", detail, "top-key");
+    }
+}
+
 // ── REGISTRY profile: declared key (design-v1.md §1.4, Decision D3 rule 4) ───
 
 #[test]

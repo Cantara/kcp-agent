@@ -45,7 +45,8 @@ sha2 = "0.10"
 ed25519-dalek = { version = "2", default-features = false, optional = true }
 # ML-DSA-65 verification for the hybrid row (`verify-mldsa` feature). Pure Rust,
 # `no_std`, no `unsafe`, no heap; verification only (`default-rng` is off, so no
-# RNG is pulled in). Pinned exactly: this is the version probed against the 26
+# RNG implementation and no `getrandom` comes in through it — `fips204` still
+# depends on the `rand_core` trait crate unconditionally). Pinned exactly: this is the version probed against the 26
 # vendored vectors (.claude/pqc-design/design-v1.md §3.3, Q1 — the maintainer's
 # choice of crate). A bump is a deliberate act, re-run against the vectors and
 # the `ml-dsa` oracle; the RFC-0033 §4.5 self-test additionally turns a bump that

@@ -24,7 +24,9 @@
 //! **Crate.** `fips204` 0.5.0 (pure Rust, `no_std`, no `unsafe`, no heap) is the
 //! maintainer's decision on design-v1.md's open question Q1, overriding that
 //! document's own default recommendation. Verification only: no signing code is
-//! reachable and no RNG is compiled in. The whole module exists only with the
+//! reachable, and `fips204` brings in no RNG implementation (`default-rng` is
+//! off, so no `getrandom` through it; only the `rand_core` trait crate, which it
+//! depends on unconditionally). The whole module exists only with the
 //! `verify-mldsa` Cargo feature; without it the row has no construction and is
 //! reported as not implemented in this runtime.
 //!

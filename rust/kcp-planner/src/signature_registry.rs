@@ -216,6 +216,12 @@ mod crypto {
     // predicate for EdDSA at all); `rfc10073-mldsa-ed25519` has the three-step
     // self-test of RFC-0033 §4.5.
 
+    /// A lookup from construction name to its self-test, if it needs one.
+    type SelfTestFor<'f> = &'f dyn Fn(&str) -> Option<fn() -> bool>;
+
+    /// The memo of self-test results, by construction name.
+    type CapabilityCache = Mutex<BTreeMap<String, bool>>;
+
     /// The self-test for a construction, if it needs one. Keyed by construction
     /// name, not row name: the result is a property of the construction's code
     /// running against this build's crypto backend.
@@ -227,18 +233,31 @@ mod crypto {
         }
     }
 
-    /// Lazy-once per process (design-v1.md §3): the self-test runs on first use of
+    /// Lazy-once per cache (design-v1.md §3): the self-test runs on first use of
     /// a construction, not at start-up, so `plan` on an unsigned or EdDSA-only
-    /// manifest pays nothing.
-    fn is_construction_implemented(construction: &str) -> bool {
-        static CAPABILITY_CACHE: Mutex<BTreeMap<String, bool>> = Mutex::new(BTreeMap::new());
-        let mut cache = CAPABILITY_CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    /// manifest pays nothing. A construction with no self-test is implemented; one
+    /// with a self-test is implemented exactly when that self-test passes.
+    fn is_construction_implemented(construction: &str, self_test_for: SelfTestFor<'_>, cache: &CapabilityCache) -> bool {
+        let mut cache = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(&cached) = cache.get(construction) {
             return cached;
         }
-        let result = construction_self_test(construction).is_none_or(|self_test| self_test());
+        let result = self_test_for(construction).is_none_or(|self_test| self_test());
         cache.insert(construction.to_string(), result);
         result
+    }
+
+    /// Whether this build can actually run `row`: a construction is wired for it
+    /// AND that construction's self-test (if it has one) passes. The self-test
+    /// lookup and the memo are parameters only so the unit tests below can show
+    /// that a FAILING self-test makes the row unsupported (RFC-0033 §4.5) —
+    /// production passes [`construction_self_test`] and the process-wide cache,
+    /// through [`is_algorithm_implemented`], and nothing else calls this.
+    fn is_row_runnable(row: &SignatureAlgorithmRow<'_>, self_test_for: SelfTestFor<'_>, cache: &CapabilityCache) -> bool {
+        if construction_for(row.construction).is_none() && raw_construction_for(row.construction).is_none() {
+            return false;
+        }
+        is_construction_implemented(row.construction, self_test_for, cache)
     }
 
     /// True if `algorithm` is a registered name whose construction this build can
@@ -249,13 +268,8 @@ mod crypto {
     /// where no construction is wired — reported as "not implemented in this
     /// runtime", never a crash, never a false accept.
     pub fn is_algorithm_implemented(algorithm: &str) -> bool {
-        let Some(row) = find_row(REGISTRY, algorithm) else {
-            return false;
-        };
-        if construction_for(row.construction).is_none() && raw_construction_for(row.construction).is_none() {
-            return false;
-        }
-        is_construction_implemented(row.construction)
+        static CAPABILITY_CACHE: CapabilityCache = Mutex::new(BTreeMap::new());
+        find_row(REGISTRY, algorithm).is_some_and(|row| is_row_runnable(row, &construction_self_test, &CAPABILITY_CACHE))
     }
 
     /// Whether `row` is usable in this runtime. EdDSA needs no self-test (RFC-0032
@@ -315,6 +329,25 @@ mod crypto {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        fn fresh_cache() -> CapabilityCache {
+            Mutex::new(BTreeMap::new())
+        }
+
+        fn failing_self_test() -> bool {
+            false
+        }
+
+        fn passing_self_test() -> bool {
+            true
+        }
+
+        /// A stand-in self-test lookup: `self_test` for `construction`, none for
+        /// anything else.
+        fn only(construction: &'static str, self_test: fn() -> bool) -> impl Fn(&str) -> Option<fn() -> bool> {
+            move |name| (name == construction).then_some(self_test)
+        }
 
         /// `ed25519-pure` needs no self-test; the hybrid construction has one
         /// exactly when it is compiled in — and then it is consulted, memoised,
@@ -323,14 +356,76 @@ mod crypto {
         fn self_tests_are_wired_for_the_constructions_that_need_one() {
             assert!(construction_self_test("ed25519-pure").is_none());
             assert!(construction_self_test("no-such-construction").is_none());
-            assert!(is_construction_implemented("ed25519-pure"));
+            assert!(is_construction_implemented("ed25519-pure", &construction_self_test, &fresh_cache()));
             assert_eq!(construction_self_test("rfc10073-mldsa-ed25519").is_some(), cfg!(feature = "verify-mldsa"));
             assert_eq!(raw_construction_for("rfc10073-mldsa-ed25519").is_some(), cfg!(feature = "verify-mldsa"));
             assert_eq!(is_algorithm_implemented("ML-DSA-65-Ed25519"), cfg!(feature = "verify-mldsa"));
             if let Some(self_test) = construction_self_test("rfc10073-mldsa-ed25519") {
                 assert!(self_test());
-                assert!(is_construction_implemented("rfc10073-mldsa-ed25519"));
+                assert!(is_construction_implemented("rfc10073-mldsa-ed25519", &construction_self_test, &fresh_cache()));
             }
+        }
+
+        /// RFC-0033 §4.5, the link the self-test exists for: a construction whose
+        /// self-test FAILS makes every row using it unsupported — in every build,
+        /// shown on each production row whose construction this build has wired.
+        #[test]
+        fn a_failing_self_test_makes_the_row_unsupported() {
+            let mut wired = 0;
+            for row in REGISTRY {
+                if construction_for(row.construction).is_none() && raw_construction_for(row.construction).is_none() {
+                    continue;
+                }
+                wired += 1;
+                // Sanity: runnable when its construction's self-test passes, or
+                // when it has none.
+                assert!(is_row_runnable(row, &only(row.construction, passing_self_test), &fresh_cache()), "{}", row.name);
+                assert!(is_row_runnable(row, &|_| None, &fresh_cache()), "{}", row.name);
+                // The self-test fails: unsupported.
+                assert!(!is_row_runnable(row, &only(row.construction, failing_self_test), &fresh_cache()), "{}", row.name);
+                assert!(!is_row_runnable(row, &|_| Some(failing_self_test as fn() -> bool), &fresh_cache()), "{}", row.name);
+            }
+            assert_eq!(wired, if cfg!(feature = "verify-mldsa") { 2 } else { 1 });
+        }
+
+        /// The self-test is looked up by CONSTRUCTION name, never by row name: a
+        /// failing self-test registered under the row's name is not the row's.
+        #[test]
+        fn the_self_test_is_keyed_by_construction_name_not_row_name() {
+            let row = find_row(REGISTRY, "EdDSA").expect("registered");
+            assert_ne!(row.name, row.construction);
+            assert!(is_row_runnable(row, &only("EdDSA", failing_self_test), &fresh_cache()));
+            assert!(!is_row_runnable(row, &only("ed25519-pure", failing_self_test), &fresh_cache()));
+        }
+
+        /// A row with no construction wired in this build is not implemented,
+        /// whatever any self-test says — it must not default to "implemented"
+        /// because nothing was there to fail.
+        #[test]
+        fn a_row_without_a_wired_construction_is_not_runnable() {
+            let row = SignatureAlgorithmRow { construction: "no-such-construction", ..*find_row(REGISTRY, "EdDSA").expect("registered") };
+            assert!(!is_row_runnable(&row, &|_| None, &fresh_cache()));
+            assert!(!is_row_runnable(&row, &|_| Some(passing_self_test as fn() -> bool), &fresh_cache()));
+            assert!(!is_row_runnable(&row, &construction_self_test, &fresh_cache()));
+        }
+
+        /// The self-test runs once per cache and its answer — pass or fail — is
+        /// what every later call gets.
+        #[test]
+        fn the_self_test_result_is_memoised() {
+            static RUNS: AtomicUsize = AtomicUsize::new(0);
+            fn counted_failure() -> bool {
+                RUNS.fetch_add(1, Ordering::SeqCst);
+                false
+            }
+            let cache = fresh_cache();
+            let row = find_row(REGISTRY, "EdDSA").expect("registered");
+            for _ in 0..3 {
+                assert!(!is_row_runnable(row, &only(row.construction, counted_failure), &cache));
+            }
+            assert_eq!(RUNS.load(Ordering::SeqCst), 1);
+            // A cached failure is not re-litigated by a later, passing lookup.
+            assert!(!is_row_runnable(row, &only(row.construction, passing_self_test), &cache));
         }
     }
 }
