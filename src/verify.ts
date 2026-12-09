@@ -257,17 +257,24 @@ export async function verifyManifestText(
   }
   const fetchText = options.fetchText ?? makeDefaultFetchText(options.fetchGuard ?? {});
 
+  const rawSignature = await resolveText(signing.signature, source, fetchText);
   const material: ResolvedMaterial = {
-    rawSignature: await resolveText(signing.signature, source, fetchText),
+    rawSignature,
     manifestKeyId: signing.key_id,
     schemeHint: signing.scheme,
   };
   // Mutually exclusive, exactly as the un-split code attempted them: a pinned
-  // key means the declared key is never even fetched.
-  if (options.trustedKey) {
-    material.pinnedKey = await resolveText(options.trustedKey, undefined, fetchText);
-  } else if (signing.public_key) {
-    material.declaredKey = await resolveText(signing.public_key, source, fetchText);
+  // key means the declared key is never even fetched. Also skip both when the
+  // signature itself failed to load — `verifyResolved` returns `unverifiable`
+  // immediately in that case, so fetching a key that can never be used would
+  // be a new, unnecessary I/O call against manifest/operator-controlled
+  // content that the pre-refactor code never made.
+  if (!isLoadError(rawSignature)) {
+    if (options.trustedKey) {
+      material.pinnedKey = await resolveText(options.trustedKey, undefined, fetchText);
+    } else if (signing.public_key) {
+      material.declaredKey = await resolveText(signing.public_key, source, fetchText);
+    }
   }
 
   return verifyResolved(text, material);
