@@ -18,7 +18,12 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseEnvelopeStrict } from "../src/signature-envelope.js";
+import {
+  parseEnvelopeStrict,
+  gracePeriodActive,
+  gracePeriodWarningsFor,
+  GRACE_PERIOD_ENDS_IN_VERSION,
+} from "../src/signature-envelope.js";
 
 const VECTOR_PATH = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -55,4 +60,62 @@ describe("parseEnvelopeStrict() — vectors/signature/envelope/strict-parsing.js
       expect(result.ok).toBe(v.expect === "valid");
     });
   }
+});
+
+function vectorText(name: string): string {
+  const v = fixture.vectors.find((candidate) => candidate.name === name);
+  if (!v) throw new Error(`no such vector: ${name}`);
+  return Buffer.from(v.sig_file_base64, "base64").toString("utf8");
+}
+
+// Direct unit tests for the "grace period" (design-v1.md "grace period"
+// decision, 2026-12-09) functions, in isolation from the vector corpus —
+// the corpus only ever exercises the missing-key_id and duplicate-member
+// rules via full verifyResolved() integration; these also cover the
+// non-envelope and strict-clean paths gracePeriodWarningsFor itself branches
+// on, directly.
+describe("gracePeriodActive()", () => {
+  it("is unconditionally true today (no real target version decided yet)", () => {
+    expect(gracePeriodActive()).toBe(true);
+  });
+});
+
+describe("gracePeriodWarningsFor()", () => {
+  it("returns undefined for a raw signature file (not JSON at all)", () => {
+    expect(gracePeriodWarningsFor("not json at all, a raw ed25519 signature file")).toBeUndefined();
+  });
+
+  it("returns undefined for JSON that is not an object (bare array)", () => {
+    expect(gracePeriodWarningsFor("[]")).toBeUndefined();
+  });
+
+  it("returns undefined for JSON that is not an object (bare string)", () => {
+    expect(gracePeriodWarningsFor('"hello"')).toBeUndefined();
+  });
+
+  it("returns undefined for JSON that is not an object (bare number)", () => {
+    expect(gracePeriodWarningsFor("42")).toBeUndefined();
+  });
+
+  it("returns undefined for JSON null", () => {
+    expect(gracePeriodWarningsFor("null")).toBeUndefined();
+  });
+
+  it("returns undefined for a strict-clean envelope (nothing to warn about)", () => {
+    expect(gracePeriodWarningsFor(vectorText("valid-baseline"))).toBeUndefined();
+  });
+
+  it("returns exactly one warning naming the violated rule for a missing key_id", () => {
+    const warnings = gracePeriodWarningsFor(vectorText("malformed-absent-key-id"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings![0]).toContain("RFC-0032 §3.3 rule 6");
+    expect(warnings![0]).toContain(GRACE_PERIOD_ENDS_IN_VERSION);
+  });
+
+  it("returns exactly one warning naming the violated rule for a duplicate member", () => {
+    const warnings = gracePeriodWarningsFor(vectorText("malformed-duplicate-member"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings![0]).toContain("RFC-0032 §3.3 rule 5");
+    expect(warnings![0]).toContain(GRACE_PERIOD_ENDS_IN_VERSION);
+  });
 });
