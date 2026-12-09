@@ -52,6 +52,14 @@
     <maven-javadoc-plugin.version>3.11.2</maven-javadoc-plugin.version>
     <maven-gpg-plugin.version>3.2.7</maven-gpg-plugin.version>
     <central-publishing-plugin.version>0.7.0</central-publishing-plugin.version>
+    <!-- Port 4b (RFC-0033 §4, §12.3): Bouncy Castle lightweight API for the
+         ML-DSA-65-Ed25519 hybrid construction. Floor 1.85 per RFC-0033 §12.3
+         ("1.84 also passed all 26; the floor stays at 1.85 as decided"); this
+         repo pins 1.87 (also verified in §12.3) to match the main repo's own
+         bridge dependency. An <optional>true</optional> dependency of
+         kcp-planner only (Q6, pqc-design/design-v1.md §3.2) — it does NOT
+         propagate to consumers that don't declare it themselves. -->
+    <bcprov-jdk18on.version>1.87</bcprov-jdk18on.version>
   </properties>
 
   <build>

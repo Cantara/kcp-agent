@@ -12,20 +12,40 @@ import java.util.function.BooleanSupplier;
 /**
  * Algorithm-agnostic signature registry and candidate dispatch — a Java port of
  * {@code src/signature-registry.ts} (pqc-design/design-v1.md §1.6 "Port 1",
- * §1.7 "Java specifics"; this class is Java's "Port 4a": registry + dispatch +
- * capability detection, mirroring TypeScript's Ports 1 and 3's DATA, but not
- * Port 3's hybrid cryptography).
+ * §1.7 "Java specifics"; Port 4a wired registry + dispatch + capability
+ * detection, mirroring TypeScript's Ports 1 and 3's DATA; this class now also
+ * carries Port 4b: a real construction for {@code rfc10073-mldsa-ed25519}).
  *
  * <p>{@link #REGISTRY} claims both rows the vendored
  * {@code vectors/signature/registry/signature-algorithms.json} declares (see
- * {@code SignatureRegistryConformanceTest}), but {@link #CONSTRUCTIONS} wires a
- * real construction only for {@code ed25519-pure}. {@code
- * rfc10073-mldsa-ed25519} (the real Bouncy Castle ML-DSA-65+Ed25519 hybrid
- * verification, RFC-0033 §4) is Port 4b's addition, not this one's. Until Port
- * 4b lands, {@link #isAlgorithmImplemented} correctly reports {@code
- * ML-DSA-65-Ed25519} as not implemented in this runtime — never a crash, never
- * a false accept — purely because {@code CONSTRUCTIONS} has no entry for its
- * construction name; no self-test is even attempted (RFC-0032 §4.5, §4.6).</p>
+ * {@code SignatureRegistryConformanceTest}). {@link #CONSTRUCTIONS} wires
+ * {@code ed25519-pure} (an already-imported {@link PublicKey}). {@code
+ * rfc10073-mldsa-ed25519} (Port 4b) is dispatched separately, by an explicit
+ * name check in {@link #verifyCandidate} and {@link #isConstructionImplemented}
+ * — deliberately NOT through a {@code Map.of(name, SomeClass::method)} entry
+ * built once at class-init, the way {@link #CONSTRUCTIONS} is. Creating a
+ * method reference to a class is enough to force the JVM to load and VERIFY
+ * that class's bytecode there and then (every method, not only the one
+ * referenced) — proven the hard way: an earlier version of this file put
+ * {@code Rfc10073MlDsaEd25519Construction::verify} in a map field, and
+ * merely loading {@code SignatureRegistry} (i.e. every EdDSA-only
+ * verification too) then threw {@code NoClassDefFoundError} with Bouncy
+ * Castle absent, from {@code SignatureRegistry.<clinit>}, before any hybrid
+ * candidate was ever dispatched. The explicit-name branches below instead
+ * call {@link Rfc10073MlDsaEd25519Construction}'s static methods directly,
+ * each inside its own {@code try { ... } catch (Throwable t)} — so that
+ * class is loaded (and can fail to link) only at the exact call site, on the
+ * first hybrid-row lookup, never merely by loading this class. {@link
+ * Rfc10073MlDsaEd25519Construction} is the ONLY class in this module that
+ * references a Bouncy Castle type, so the rest of this verifier keeps
+ * working with {@code bcprov-jdk18on} absent from the classpath (Q6:
+ * {@code <optional>true</optional>} dependency of {@code kcp-planner}; see
+ * that module's {@code pom.xml} and {@code BouncyCastleAbsentConstructionTest},
+ * which proves it for real — with the jar excluded from the test classpath).
+ * {@link #isAlgorithmImplemented} runs that construction's own known-answer
+ * self-test (RFC-0033 §4.5) the first time {@code ML-DSA-65-Ed25519} is
+ * looked up, and memoises the result — never a version check, never "the key
+ * imported".</p>
  *
  * <p>{@code ManifestVerifier}'s LEGACY profile does NOT call {@link
  * #verifyCandidate}: that function's exact-length gate
@@ -111,6 +131,18 @@ public final class SignatureRegistry {
     public static final Map<String, Construction> CONSTRUCTIONS =
             Map.of("ed25519-pure", SignatureRegistry::verifyEd25519Pure);
 
+    /**
+     * The registered construction name for {@code rfc10073-mldsa-ed25519}
+     * (Port 4b, RFC-0033 §4) — a plain {@link String} constant, not a map
+     * entry whose value is a reference to {@link Rfc10073MlDsaEd25519Construction}
+     * (see this class's own class doc for why that distinction matters with
+     * Bouncy Castle optional). {@link #verifyCandidate} and {@link
+     * #isConstructionImplemented} both branch on {@code equals} against this
+     * constant and then call that class's static methods directly, each
+     * inside its own {@code try/catch (Throwable)}.
+     */
+    private static final String HYBRID_CONSTRUCTION = "rfc10073-mldsa-ed25519";
+
     private static boolean verifyEd25519Pure(PublicKey key, byte[] signature, byte[] message) {
         try {
             Signature verifier = Signature.getInstance("Ed25519");
@@ -138,10 +170,11 @@ public final class SignatureRegistry {
     //
     // "Implemented in the current runtime" is decided ONLY by a known-answer
     // self-test, never by a version check or by whether a key merely imports.
-    // No row Java implements today needs one (EdDSA never consults this at all —
-    // see isRowImplemented); CONSTRUCTION_SELF_TESTS is empty and the cache is
-    // kept so Port 4b can add `rfc10073-mldsa-ed25519`'s real self-test here
-    // without reshaping this class again.
+    // EdDSA never consults this at all (see isRowImplemented). Port 4b wires
+    // `rfc10073-mldsa-ed25519`'s real three-step self-test here (RFC-0033
+    // §4.5) — see Rfc10073MlDsaEd25519Construction#selfTest. No map entry: see
+    // this class's own class doc for why HYBRID_CONSTRUCTION is checked by
+    // name instead.
 
     private static final Map<String, BooleanSupplier> CONSTRUCTION_SELF_TESTS = Map.of();
 
@@ -149,6 +182,17 @@ public final class SignatureRegistry {
 
     private static boolean isConstructionImplemented(String construction) {
         return CAPABILITY_CACHE.computeIfAbsent(construction, c -> {
+            if (HYBRID_CONSTRUCTION.equals(c)) {
+                try {
+                    return Rfc10073MlDsaEd25519Construction.selfTest();
+                } catch (Throwable t) {
+                    // RFC-0033 §4.5 / Q6: any failure, including a missing
+                    // Bouncy Castle class (NoClassDefFoundError, an Error —
+                    // caught here with Throwable, not merely Exception), is
+                    // "not implemented", never an uncaught crash.
+                    return false;
+                }
+            }
             BooleanSupplier selfTest = CONSTRUCTION_SELF_TESTS.get(c);
             return selfTest == null || selfTest.getAsBoolean();
         });
@@ -158,16 +202,20 @@ public final class SignatureRegistry {
      * True if {@code algorithm} is a registered name whose construction this
      * runtime can actually run. This is the REAL self-test predicate production
      * code passes as {@link AlgorithmImplemented} — never a stand-in.
-     * {@code ML-DSA-65-Ed25519} has no construction wired in Java yet (Port 4b),
-     * so this correctly returns {@code false} for it: reported as "not
-     * implemented in this runtime", never a crash, never a false accept.
+     * {@code ML-DSA-65-Ed25519}'s construction ({@code rfc10073-mldsa-ed25519},
+     * Port 4b) runs its real self-test ({@link
+     * Rfc10073MlDsaEd25519Construction#selfTest}) and reports {@code true}
+     * only if it passes — never a version check, never "the key imported"
+     * (RFC-0033 §4.5). With Bouncy Castle absent from the classpath (Q6),
+     * that self-test itself reports {@code false} (a caught
+     * {@link NoClassDefFoundError}, never an uncaught crash here).
      */
     public static boolean isAlgorithmImplemented(String algorithm) {
         SignatureAlgorithmRow row = findRow(REGISTRY, algorithm);
         if (row == null) {
             return false;
         }
-        if (!CONSTRUCTIONS.containsKey(row.construction())) {
+        if (!CONSTRUCTIONS.containsKey(row.construction()) && !HYBRID_CONSTRUCTION.equals(row.construction())) {
             return false;
         }
         return isConstructionImplemented(row.construction());
@@ -209,6 +257,23 @@ public final class SignatureRegistry {
         }
         if (!isRowImplemented(row, implemented)) {
             return false;
+        }
+        // Port 4b: the hybrid construction is dispatched by an explicit name
+        // check, calling Rfc10073MlDsaEd25519Construction directly — never
+        // through importRowKey/PublicKey at all (it has no JDK KeyFactory for
+        // the composite encoding). See this class's own class doc for why
+        // this is a name check and a direct call, not a CONSTRUCTIONS-style
+        // map entry. Falls through to the PublicKey-based CONSTRUCTIONS table
+        // for every row Port 4a already handled (ed25519-pure), unchanged.
+        if (HYBRID_CONSTRUCTION.equals(row.construction())) {
+            try {
+                return Rfc10073MlDsaEd25519Construction.verify(candidate.publicKey(), candidate.signature(), message);
+            } catch (Throwable t) {
+                // Throwable, not merely Exception: a missing Bouncy Castle
+                // class at this call site (Q6) is a NoClassDefFoundError, an
+                // Error — still just "does not verify" (RFC-0032 §5.2).
+                return false;
+            }
         }
         Construction construction = CONSTRUCTIONS.get(row.construction());
         if (construction == null) {

@@ -32,11 +32,12 @@ import org.snakeyaml.engine.v2.api.LoadSettings;
 
 /**
  * Manifest signature verification — a faithful port of {@code src/verify.ts},
- * including its post-quantum-readiness port (pqc-design/design-v1.md; "Port
- * 4a" here: registry/dispatch, the strict RFC-0032 envelope, and the
- * grace-period warning, mirroring TypeScript's Ports 1, 2, 2b, plus Port 3's
- * {@code ML-DSA-65-Ed25519} registry ROW DATA only — not its hybrid
- * cryptography, which is Port 4b).
+ * including its post-quantum-readiness port (pqc-design/design-v1.md): "Port
+ * 4a" wired registry/dispatch, the strict RFC-0032 envelope, and the
+ * grace-period warning, mirroring TypeScript's Ports 1, 2, 2b; "Port 4b"
+ * (this revision) adds the real Bouncy Castle {@code ML-DSA-65-Ed25519}
+ * hybrid construction ({@link SignatureRegistry}, {@link
+ * Rfc10073MlDsaEd25519Construction}), mirroring TypeScript's Port 3.
  *
  * <p>Split in two, per design-v1.md §1.1 (the enabling refactor; this is a
  * behavior-preserving restructuring of what was one method):</p>
@@ -75,12 +76,14 @@ import org.snakeyaml.engine.v2.api.LoadSettings;
  *       SignatureEnvelope#parseEnvelopeStrict}), {@code additional_signatures},
  *       and the key-selection rules of design-v1.md §1.4 Decision D3. Reachable
  *       only for an envelope {@link SignatureEnvelope#classifyProfile} itself
- *       routes here. {@code ML-DSA-65-Ed25519} is a registered name as of this
- *       port, so an envelope naming it IS routed to REGISTRY — but {@link
- *       SignatureRegistry} has no construction for it in Java yet, so it is
+ *       routes here. {@code ML-DSA-65-Ed25519} is a registered name, and as of
+ *       Port 4b {@link SignatureRegistry} wires a real Bouncy Castle
+ *       construction for it ({@code rfc10073-mldsa-ed25519}), so an envelope
+ *       naming it verifies or fails cryptographically exactly like
+ *       {@code EdDSA} — unless Bouncy Castle is absent from the classpath (Q6,
+ *       {@code kcp-planner}'s optional dependency), in which case it is
  *       reported {@code unverifiable}, "not implemented in this runtime",
- *       never a crash and never a false accept (Port 4b wires the real Bouncy
- *       Castle hybrid verification).</li>
+ *       never a crash and never a false accept.</li>
  * </ul>
  *
  * <p>Verification is fail-closed throughout: a signature that is present but
