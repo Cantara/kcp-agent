@@ -391,6 +391,176 @@ const inputs = [
     },
     implementedReturnsFalse: true,
   },
+  // ── Port 2: REGISTRY profile (pqc-design/design-v1.md §1.2-§1.4) ──────────
+  // Every case below carries an `additional_signatures` member (even an
+  // empty array, for the "unregistered algorithm" and strict-parsing-edge
+  // cases) so classifyProfile() routes it to REGISTRY rather than LEGACY —
+  // see src/signature-envelope.ts's classifyProfile doc comment for exactly
+  // why a bare unregistered-algorithm envelope with NO additional_signatures
+  // stays on LEGACY instead (the pre-existing
+  // unsupported-envelope-algorithm-is-unverifiable.json vector above).
+  {
+    name: "registry-dual-eddsa-verified",
+    description:
+      "REGISTRY profile: a top-level EdDSA signature plus a genuinely different, independently-verified additional EdDSA signature — both verify, overall status is verified, and the additional candidate is reported",
+    text: TEXT,
+    material: {
+      rawSignature: envelope({
+        key_id: "top-key",
+        algorithm: "EdDSA",
+        public_key: KEYS.A.pub,
+        signature: signWith("A", TEXT),
+        additional_signatures: [
+          { key_id: "additional-key", algorithm: "EdDSA", public_key: KEYS.B.pub, signature: signWith("B", TEXT) },
+        ],
+      }),
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: null,
+    },
+  },
+  {
+    name: "registry-malformed-additional-entry-is-invalid-despite-genuine-top",
+    description:
+      "REGISTRY profile: the top-level signature is genuine and would verify on its own, but one additional_signatures element is missing a required member (RFC-0032 §6.2 rule 4) — the whole envelope is invalid, not silently reduced to the top-level result (RFC-0032 §6.3: never silently dropped)",
+    text: TEXT,
+    material: {
+      rawSignature: envelope({
+        key_id: "top-key",
+        algorithm: "EdDSA",
+        public_key: KEYS.A.pub,
+        signature: signWith("A", TEXT),
+        additional_signatures: [
+          { key_id: "broken-additional", algorithm: "EdDSA", public_key: KEYS.B.pub /* signature omitted */ },
+        ],
+      }),
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: null,
+    },
+  },
+  {
+    name: "registry-oversize-envelope-is-invalid",
+    description:
+      "REGISTRY profile strict parsing: an envelope over RFC-0032 §3.3 rule 1's 65536-byte cap is malformed regardless of how well-formed its real members are",
+    text: TEXT,
+    material: {
+      rawSignature: envelope({
+        key_id: "top-key",
+        algorithm: "EdDSA",
+        public_key: KEYS.A.pub,
+        signature: signWith("A", TEXT),
+        additional_signatures: [],
+        // An unknown top-level member, ignored by §3.2 but still counted
+        // toward the §3.3 rule 1 size cap.
+        padding: "x".repeat(70000),
+      }),
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: null,
+    },
+  },
+  {
+    name: "registry-duplicate-member-is-invalid",
+    description:
+      "REGISTRY profile strict parsing: a repeated top-level member name (here: algorithm, twice) is malformed per RFC-0032 §3.3 rule 5, even though every JSON.parse in this codebase would silently take the last occurrence",
+    text: TEXT,
+    material: {
+      // Hand-written, not JSON.stringify(...) — a JS object literal cannot
+      // express a duplicate key.
+      rawSignature: `{"key_id":"top-key","algorithm":"EdDSA","algorithm":"EdDSA","public_key":${JSON.stringify(KEYS.A.pub)},"signature":${JSON.stringify(signWith("A", TEXT))},"additional_signatures":[]}`,
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: null,
+    },
+  },
+  {
+    name: "registry-unregistered-algorithm-is-unverifiable",
+    description:
+      "REGISTRY profile: a well-formed envelope (routed to REGISTRY by its empty additional_signatures member) naming a top-level algorithm this runtime's registry has no row for is unverifiable, not invalid — unknown, not wrong, mirroring LEGACY's own 'unsupported signature algorithm' text (design-v1.md §1.3 Decision D2)",
+    text: TEXT,
+    material: {
+      rawSignature: envelope({
+        key_id: "top-key",
+        algorithm: "rsa-9999",
+        public_key: KEYS.A.pub,
+        signature: signWith("A", TEXT),
+        additional_signatures: [],
+      }),
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: null,
+    },
+  },
+  {
+    name: "registry-additional-unsupported-algorithm-not-dropped",
+    description:
+      "REGISTRY profile: a genuine top-level EdDSA signature verifies; an additional entry names an algorithm this runtime's registry doesn't implement (ML-DSA-65-Ed25519 is vendored data but not yet claimed by src/signature-registry.ts's REGISTRY — that is Port 3) — it is reported as unsupported in `additional`, never silently dropped (RFC-0032 §6.3), and does not change the overall verified status",
+    text: TEXT,
+    material: {
+      rawSignature: envelope({
+        key_id: "top-key",
+        algorithm: "EdDSA",
+        public_key: KEYS.A.pub,
+        signature: signWith("A", TEXT),
+        additional_signatures: [
+          {
+            key_id: "future-hybrid-key",
+            algorithm: "ML-DSA-65-Ed25519",
+            public_key: KEYS.B.pub, // placeholder; never decoded — the row isn't found before that
+            signature: signWith("B", TEXT), // placeholder, same reason
+          },
+        ],
+      }),
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: null,
+    },
+  },
+  {
+    name: "registry-pinned-key-verified",
+    description:
+      "REGISTRY profile, Decision D3: a pinned key matching the top-level candidate's own algorithm and key bytes grants standing — verified '(pinned key)', same shape as LEGACY's own pinned-key case",
+    text: TEXT,
+    material: {
+      rawSignature: envelope({
+        key_id: "top-key",
+        algorithm: "EdDSA",
+        public_key: KEYS.A.pub,
+        signature: signWith("A", TEXT),
+        additional_signatures: [],
+      }),
+      declaredKey: null,
+      pinnedKey: KEYS.A.pub,
+      manifestKeyId: null,
+      schemeHint: null,
+    },
+  },
+  {
+    name: "registry-pinned-key-mismatch-is-invalid",
+    description:
+      "REGISTRY profile, Decision D3 rule 3: a pinned EdDSA key that matches no candidate's key bytes is invalid, even though the envelope's own top-level signature verifies under its own (different) embedded key — a pin is an identity check, not a fallback",
+    text: TEXT,
+    material: {
+      rawSignature: envelope({
+        key_id: "top-key",
+        algorithm: "EdDSA",
+        public_key: KEYS.A.pub,
+        signature: signWith("A", TEXT),
+        additional_signatures: [],
+      }),
+      declaredKey: null,
+      pinnedKey: KEYS.B.pub, // a different, valid key — just not the signer
+      manifestKeyId: null,
+      schemeHint: null,
+    },
+  },
 ];
 
 function toMaterialArg(v) {

@@ -1,0 +1,17 @@
+{
+  "name": "registry-pinned-key-mismatch-is-invalid",
+  "description": "REGISTRY profile, Decision D3 rule 3: a pinned EdDSA key that matches no candidate's key bytes is invalid, even though the envelope's own top-level signature verifies under its own (different) embedded key — a pin is an identity check, not a fallback",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"key_id\":\"top-key\",\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\",\"additional_signatures\":[]}",
+    "declaredKey": null,
+    "pinnedKey": "MCowBQYDK2VwAyEA2SmKW6Ap4apDiV/Mob8QJPzkN1zL8eJuOL+7ZREzIXQ=",
+    "manifestKeyId": null,
+    "schemeHint": null
+  },
+  "expect": {
+    "status": "invalid",
+    "detail": "pinned EdDSA key does not match any signature in the envelope",
+    "keyId": "top-key"
+  }
+}

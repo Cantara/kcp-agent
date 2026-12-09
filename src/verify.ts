@@ -33,20 +33,69 @@
 // the registry's strict `public_key_len`/`signature_len` gate belongs to
 // `verifyCandidate`'s candidate-level dispatch (Port 2+'s REGISTRY profile),
 // not to this already-imported-key call site.
+//
+// Port 2 (design-v1.md §1.2-§1.4, §1.6 "Two profiles") adds the REGISTRY
+// profile alongside LEGACY: strict RFC-0032 envelope parsing
+// (./signature-envelope.js), `additional_signatures`, and the key-selection
+// rules of Decision D3. `classifyProfile` (./signature-envelope.js) decides,
+// per envelope, which profile applies; LEGACY's own code
+// (`verifyLegacyProfile`, below) is the pre-Port-2 body, moved verbatim —
+// not one line of its behaviour changes in this PR. REGISTRY's own
+// cryptography goes exclusively through `verifyCandidate`
+// (./signature-registry.js), the strict candidate-level function Port 1
+// vendored but left unused.
+//
+// REGISTRY still has only the `EdDSA` row to dispatch to (Port 1's
+// `REGISTRY` constant is untouched by this PR): the hybrid
+// ML-DSA-65+Ed25519 row is Port 3's addition, reachable only through this
+// same strict path once it exists.
 
 import { readFileSync } from "node:fs";
 import { dirname, join, isAbsolute } from "node:path";
 import { webcrypto } from "node:crypto";
 import { guardedFetchText, type FetchGuard } from "./fetch.js";
 import type { Signing } from "./model.js";
-import { REGISTRY, CONSTRUCTIONS, isRowImplemented, type AlgorithmImplemented } from "./signature-registry.js";
+import {
+  REGISTRY,
+  CONSTRUCTIONS,
+  isRowImplemented,
+  findRow,
+  verifyCandidate,
+  type AlgorithmImplemented,
+  type SignatureAlgorithmRow,
+} from "./signature-registry.js";
+import {
+  classifyProfile,
+  parseEnvelopeStrict,
+  type ParsedEnvelope,
+  type AdditionalSignatureEntry,
+} from "./signature-envelope.js";
 
 export type SignatureStatus = "verified" | "invalid" | "unverifiable" | "unsigned";
+
+/** One other candidate in a REGISTRY-profile envelope's `additional_signatures`
+ *  (design-v1.md §1.5) — never present for a LEGACY-profile result. */
+export interface AdditionalSignatureStatus {
+  keyId: string;
+  algorithm: string;
+  status: "verified" | "unsupported";
+}
 
 export interface SignatureResult {
   status: SignatureStatus;
   detail: string;
   keyId?: string;
+  /** REGISTRY profile only, when status is `verified` or `invalid`: the
+   *  registry name of the candidate that determined the result (`EdDSA` for
+   *  every LEGACY-profile result that reaches this far, since LEGACY never
+   *  sets this field at all — design-v1.md §1.5). */
+  algorithm?: string;
+  /** Present alongside `algorithm`: that row's `quantum_safe`. */
+  quantumSafe?: boolean;
+  /** REGISTRY profile only, when the envelope has other candidates. Every
+   *  entry the envelope declares, in envelope order — never silently
+   *  dropped (RFC-0032 §6.3). */
+  additional?: AdditionalSignatureStatus[];
 }
 
 export interface VerifyOptions {
@@ -161,6 +210,10 @@ async function resolveText(
  * check, given already-resolved material. No file I/O, no network calls, no
  * clock — deterministic in `text` and `material` (webcrypto's Ed25519 verify
  * is itself deterministic). This is what the `vectors/verify/` corpus pins.
+ *
+ * Dispatches between the two profiles of design-v1.md §1.2 by the raw
+ * signature text alone (`classifyProfile`, ./signature-envelope.js), before
+ * either profile's own parser ever runs.
  */
 export async function verifyResolved(
   text: string,
@@ -171,7 +224,24 @@ export async function verifyResolved(
     return { status: "unverifiable", detail: `cannot load signature: ${material.rawSignature.error}` };
   }
   const rawSig = material.rawSignature;
+  if (classifyProfile(rawSig) === "REGISTRY") {
+    return verifyRegistryProfile(text, rawSig, material, implemented);
+  }
+  return verifyLegacyProfile(text, rawSig, material, implemented);
+}
 
+/**
+ * LEGACY profile (design-v1.md §1.2): exactly today's behaviour, frozen.
+ * This function's body is the pre-Port-2 `verifyResolved` unchanged —
+ * every case in vectors/verify/ that predates this PR still reaches this
+ * function and produces the identical `SignatureResult` it always has.
+ */
+async function verifyLegacyProfile(
+  text: string,
+  rawSig: string,
+  material: ResolvedMaterial,
+  implemented: AlgorithmImplemented
+): Promise<SignatureResult> {
   // Locate the signature (and possibly an embedded key + key id).
   let signatureMaterial: string;
   let embeddedKey: string | undefined;
@@ -248,6 +318,204 @@ export async function verifyResolved(
     }
   }
   return { status: "invalid", detail: "ed25519 signature does not match manifest bytes", keyId };
+}
+
+// ── REGISTRY profile (design-v1.md §1.2-§1.4, §1.6) ─────────────────────────
+
+function hasSpkiPrefix(bytes: Uint8Array, prefixHex: string): boolean {
+  const prefix = Buffer.from(prefixHex, "hex");
+  if (bytes.length < prefix.length) return false;
+  return Buffer.from(bytes.subarray(0, prefix.length)).equals(prefix);
+}
+
+/** Classify key bytes against the registry by exact encoding (design-v1.md
+ *  §1.4 Decision D3, rule 1): a raw 32-byte key is an `EdDSA` key, as today's
+ *  lenient decoder already treats it; any other length must match some
+ *  row's exact `spki_prefix_hex` + `public_key_len`. Used only for the
+ *  pinned key (`--trust-key`) — it is consumer configuration, not attacker
+ *  input, so it alone gets this carve-out; a *declared* key (`signing.
+ *  public_key`) must match a row's encoding exactly, with no raw-key
+ *  carve-out (rule 4 below). */
+function classifyKeyRow(bytes: Uint8Array): SignatureAlgorithmRow | undefined {
+  if (bytes.length === 32) return findRow(REGISTRY, "EdDSA");
+  return REGISTRY.find((row) => bytes.length === row.public_key_len && hasSpkiPrefix(bytes, row.spki_prefix_hex));
+}
+
+function registryEnc(s: string): Uint8Array {
+  return new TextEncoder().encode(s);
+}
+
+/**
+ * REGISTRY profile (design-v1.md §1.2): RFC-0032 §3-§6 as written. Strict
+ * envelope parsing (./signature-envelope.js), every candidate
+ * (`additional_signatures` included) verified through `verifyCandidate`
+ * (./signature-registry.js — Port 1's own build report flagged this
+ * function as "not yet used by anything"; this is where it gets used), and
+ * the key-selection rules of Decision D3. Outcomes are mapped onto
+ * kcp-agent's four-status vocabulary per Decision D2 (design-v1.md §1.3).
+ */
+async function verifyRegistryProfile(
+  text: string,
+  rawSig: string,
+  material: ResolvedMaterial,
+  implemented: AlgorithmImplemented
+): Promise<SignatureResult> {
+  const parsed = parseEnvelopeStrict(registryEnc(rawSig));
+  if (!parsed.ok) {
+    return { status: "invalid", detail: `malformed signature envelope: ${parsed.reason}`, keyId: material.manifestKeyId };
+  }
+  const envelope: ParsedEnvelope = parsed.envelope;
+  const keyId = envelope.key_id;
+
+  // D2: the top-level candidate is never skipped (RFC-0032 §5.1) — an
+  // unregistered or unimplemented top-level algorithm is fatal immediately,
+  // unlike the same situation for an *additional* candidate (below).
+  const topRow = findRow(REGISTRY, envelope.algorithm);
+  if (!topRow) {
+    return { status: "unverifiable", detail: `unsupported signature algorithm '${envelope.algorithm}'`, keyId };
+  }
+  if (!isRowImplemented(topRow, implemented)) {
+    return {
+      status: "unverifiable",
+      detail: `signature algorithm '${envelope.algorithm}' is not implemented in this runtime`,
+      keyId,
+    };
+  }
+
+  // A pinned key that cannot be loaded is fail-closed with no fallback,
+  // exactly as LEGACY (pinned-key-load-error-never-falls-back.json).
+  if (material.pinnedKey !== undefined && isLoadError(material.pinnedKey)) {
+    return { status: "unverifiable", detail: `cannot load public key: ${material.pinnedKey.error}`, keyId };
+  }
+
+  // D3 rule 4: without a pinned key, a *declared* key (signing.public_key)
+  // applies to the top-level candidate only, and only when it decodes to
+  // the top-level algorithm's exact registered encoding; otherwise (absent,
+  // a load error, or an encoding the row doesn't recognise) the envelope's
+  // own embedded key is used, same as today's "envelope key" fallback. Never
+  // consulted when a key is pinned — material.declaredKey is already
+  // guaranteed undefined in that case (the resolve layer's existing mutual
+  // exclusivity; see src/verify.ts's module doc).
+  let topPublicKey = Buffer.from(envelope.public_key, "base64");
+  let topVia: "declared key" | "envelope key" = "envelope key";
+  if (material.pinnedKey === undefined && material.declaredKey !== undefined && !isLoadError(material.declaredKey)) {
+    const declaredBytes = decodeBytes(material.declaredKey);
+    if (declaredBytes && declaredBytes.length === topRow.public_key_len && hasSpkiPrefix(declaredBytes, topRow.spki_prefix_hex)) {
+      topPublicKey = Buffer.from(declaredBytes);
+      topVia = "declared key";
+    }
+  }
+
+  // RFC-0032 §3.4 / Q4: the whole envelope is evaluated against one message
+  // at a time — the trailing-newline tolerance is a property of how
+  // kcp-agent obtains the signed bytes, not of an algorithm, so it is kept
+  // for REGISTRY exactly as LEGACY already has it.
+  const messages = [registryEnc(text), registryEnc(text.replace(/\n*$/, "\n"))];
+
+  async function verifies(row: SignatureAlgorithmRow, publicKey: Uint8Array, signature: Uint8Array): Promise<boolean> {
+    const candidate = { algorithm: row.name, publicKey, signature };
+    for (const m of messages) {
+      if (await verifyCandidate(REGISTRY, candidate, m, implemented)) return true;
+    }
+    return false;
+  }
+
+  // The top-level candidate: never skipped, already confirmed registered
+  // and implemented above.
+  {
+    const sig = Buffer.from(envelope.signature, "base64");
+    if (topPublicKey.length !== topRow.public_key_len || sig.length !== topRow.signature_len) {
+      return { status: "invalid", detail: `${topRow.name} key or signature does not have the registered encoding`, keyId };
+    }
+    if (!(await verifies(topRow, topPublicKey, sig))) {
+      return { status: "invalid", detail: `${topRow.name} signature does not match manifest bytes`, keyId };
+    }
+  }
+
+  // Additional candidates (RFC-0032 §6): each independently verified. One
+  // whose algorithm this runtime doesn't implement is recorded as
+  // unsupported and surfaced below — never dropped (§6.3) — but any
+  // implemented candidate that fails, on encoding or cryptographically, is
+  // fatal for the whole envelope, exactly like the top level.
+  const verifiedAdditional = new Set<AdditionalSignatureEntry>();
+  for (const a of envelope.additional_signatures) {
+    const row = findRow(REGISTRY, a.algorithm);
+    if (!row || !isRowImplemented(row, implemented)) continue; // unsupported; recorded via `additional` below
+    const pk = Buffer.from(a.public_key, "base64");
+    const sig = Buffer.from(a.signature, "base64");
+    if (pk.length !== row.public_key_len || sig.length !== row.signature_len) {
+      return { status: "invalid", detail: `${row.name} key or signature does not have the registered encoding`, keyId };
+    }
+    if (!(await verifies(row, pk, sig))) {
+      return { status: "invalid", detail: `${row.name} signature does not match manifest bytes`, keyId };
+    }
+    verifiedAdditional.add(a);
+  }
+
+  const additionalField: AdditionalSignatureStatus[] | undefined = envelope.additional_signatures.length
+    ? envelope.additional_signatures.map((a) => ({
+        keyId: a.key_id,
+        algorithm: a.algorithm,
+        status: verifiedAdditional.has(a) ? ("verified" as const) : ("unsupported" as const),
+      }))
+    : undefined;
+
+  // D3 rules 1-3: a pinned key never changes which key verifies a
+  // candidate's own signature (every check above already used each
+  // candidate's own envelope key) — it only decides *standing*, i.e.
+  // whether the result is reported as verified "(pinned key)" at all.
+  if (material.pinnedKey !== undefined) {
+    const pinnedKeyStr = material.pinnedKey as string; // LoadError already handled above
+    const pinnedBytes = decodeBytes(pinnedKeyStr);
+    const pinnedRow = pinnedBytes ? classifyKeyRow(pinnedBytes) : undefined;
+    if (!pinnedBytes || !pinnedRow) {
+      return { status: "unverifiable", detail: "cannot import public key: unrecognized public key encoding", keyId };
+    }
+    const sameAlgorithm: Array<{ algorithm: string; public_key: string }> = [
+      envelope,
+      ...envelope.additional_signatures,
+    ].filter((c) => c.algorithm === pinnedRow.name);
+    const withStanding = sameAlgorithm.filter((c) => {
+      const pk = Buffer.from(c.public_key, "base64");
+      return pk.length === pinnedBytes.length && Buffer.from(pinnedBytes).equals(pk);
+    });
+    if (withStanding.length === 0) {
+      return {
+        status: "invalid",
+        detail: `pinned ${pinnedRow.name} key does not match any signature in the envelope`,
+        keyId,
+      };
+    }
+    if (!isRowImplemented(pinnedRow, implemented)) {
+      return {
+        status: "unverifiable",
+        detail: `pinned key requires '${pinnedRow.name}', which is not implemented in this runtime`,
+        keyId,
+      };
+    }
+    // Every implemented candidate already verified above (any failure
+    // returned already), so the standing candidate is verified by
+    // construction.
+    return {
+      status: "verified",
+      detail: `${pinnedRow.name} signature verified (pinned key)`,
+      keyId,
+      algorithm: pinnedRow.name,
+      quantumSafe: pinnedRow.quantum_safe,
+      ...(additionalField ? { additional: additionalField } : {}),
+    };
+  }
+
+  // D3 rule 5 (no pinned key): there is no "standing" concept without a
+  // pin, so the determining candidate is always the top level.
+  return {
+    status: "verified",
+    detail: `${topRow.name} signature verified (${topVia})`,
+    keyId,
+    algorithm: topRow.name,
+    quantumSafe: topRow.quantum_safe,
+    ...(additionalField ? { additional: additionalField } : {}),
+  };
 }
 
 /**

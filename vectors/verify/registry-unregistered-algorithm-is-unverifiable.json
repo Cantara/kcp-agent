@@ -1,0 +1,17 @@
+{
+  "name": "registry-unregistered-algorithm-is-unverifiable",
+  "description": "REGISTRY profile: a well-formed envelope (routed to REGISTRY by its empty additional_signatures member) naming a top-level algorithm this runtime's registry has no row for is unverifiable, not invalid — unknown, not wrong, mirroring LEGACY's own 'unsupported signature algorithm' text (design-v1.md §1.3 Decision D2)",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"key_id\":\"top-key\",\"algorithm\":\"rsa-9999\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\",\"additional_signatures\":[]}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": null
+  },
+  "expect": {
+    "status": "unverifiable",
+    "detail": "unsupported signature algorithm 'rsa-9999'",
+    "keyId": "top-key"
+  }
+}
