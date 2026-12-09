@@ -1,0 +1,16 @@
+{
+  "name": "whitespace-in-base64-signature-tolerated",
+  "description": "whitespace embedded in a base64 signature (e.g. from a wrapped file) is stripped before decoding",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTU\\nF9bThx57\\nMZzXTby6\\nTo0QeO2w\\nDt82r3sc\\nKlYB1Qb+\\n+E8NVi1U\\nbImFgSGU\\n90rbKcJ+\\nl2nvkfuE\\na273AQ==\\n\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (envelope key)"
+  }
+}

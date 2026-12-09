@@ -1,0 +1,16 @@
+{
+  "name": "pinned-key-mismatch-is-invalid",
+  "description": "a pinned key that did not produce the signature is invalid, even though the envelope's own key verifies it (fail-closed: a pin is an identity check, not a fallback)",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\"}",
+    "declaredKey": null,
+    "pinnedKey": "MCowBQYDK2VwAyEA2SmKW6Ap4apDiV/Mob8QJPzkN1zL8eJuOL+7ZREzIXQ=",
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "invalid",
+    "detail": "ed25519 signature does not match manifest bytes"
+  }
+}

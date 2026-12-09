@@ -1,0 +1,16 @@
+{
+  "name": "raw-32-byte-key-base64",
+  "description": "a raw (non-SPKI) 32-byte ed25519 public key, base64, is recognized and imported",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"EdDSA\",\"public_key\":\"aZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (envelope key)"
+  }
+}

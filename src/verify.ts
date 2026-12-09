@@ -7,6 +7,21 @@
 // 32-byte base64/hex. Verification is fail-closed: a signature that is present
 // but wrong is always fatal to the caller; a signature we cannot fetch is
 // reported as unverifiable and left to policy (--require-signature).
+//
+// Split in two (pqc-design/design-v1.md §1.1 — the enabling refactor for the
+// algorithm-agnostic signature registry port; this PR changes no behaviour):
+//
+//   resolve layer   `verifyManifestText`, below — all I/O (fetch/read, inline
+//                   detection). Builds a `ResolvedMaterial` and never throws
+//                   past itself: a load failure becomes a `LoadError` value.
+//   pure core       `verifyResolved` — parsing, key selection, and the
+//                   cryptographic check. No file I/O, no network calls, no
+//                   clock; deterministic given `text` and `material`.
+//
+// The resolve layer preserves the original code's mutual exclusivity of key
+// lookups (pinned key, else declared key, else envelope-embedded key) so the
+// I/O footprint — not just the final status — is unchanged: a declared key is
+// never fetched when a key is pinned, exactly as before.
 
 import { readFileSync } from "node:fs";
 import { dirname, join, isAbsolute } from "node:path";
@@ -30,6 +45,43 @@ export interface VerifyOptions {
   /** Injectable fetcher for tests. */
   fetchText?: (location: string) => Promise<string>;
 }
+
+/** An I/O failure, carried as data instead of thrown, so the pure core can
+ *  decide fallback/fail-closed behaviour without catching exceptions itself. */
+export interface LoadError {
+  error: string;
+}
+
+function isLoadError(v: string | LoadError | undefined): v is LoadError {
+  return typeof v === "object" && v !== null && "error" in v;
+}
+
+/**
+ * Everything `verifyResolved` needs, already resolved (or already failed to
+ * resolve) by the I/O layer. Shape per pqc-design/design-v1.md §1.1.
+ */
+export interface ResolvedMaterial {
+  /** The signature file's raw text (JSON envelope or raw base64/hex), or why it couldn't be loaded. */
+  rawSignature: string | LoadError;
+  /** signing.public_key, resolved — absent when no declared key was consulted (incl. when a key is pinned; see module doc). */
+  declaredKey?: string | LoadError;
+  /** options.trustedKey (`--trust-key`), resolved — absent when none was given. */
+  pinnedKey?: string | LoadError;
+  /** signing.key_id, before any override from the signature envelope's own key_id. */
+  manifestKeyId?: string;
+  /** signing.scheme, as a hint only — never used for dispatch (today: EdDSA is the only algorithm). */
+  schemeHint?: string;
+}
+
+/**
+ * Whether an algorithm name is implemented (self-test passed) in this
+ * runtime. No signature registry exists yet (Port 1+ in pqc-design/design-v1.md):
+ * EdDSA is always implemented, so production code need not pass this. It is
+ * threaded through now so a later port can supply a real predicate without
+ * changing this function's shape again (§1.1: "There is no way to pass a
+ * table with an extra row into production code paths").
+ */
+export type AlgorithmImplemented = (algorithm: string) => boolean;
 
 /** Resolve a possibly-relative location against the manifest's source. */
 export function resolveLocation(base: string | undefined, loc: string): string {
@@ -77,9 +129,111 @@ function looksInline(value: string): boolean {
   return !!bytes && [32, 44, 64].includes(bytes.length);
 }
 
+/** Load a key/signature location's text: inline material as-is, otherwise
+ *  fetched/read — captured as a `LoadError` value, never thrown. */
+async function resolveText(
+  value: string,
+  base: string | undefined,
+  fetchText: (location: string) => Promise<string>
+): Promise<string | LoadError> {
+  try {
+    return looksInline(value) ? value : await fetchText(resolveLocation(base, value));
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 /**
- * Verify manifest text against its signing block.
- * `source` (path or URL the manifest was loaded from) anchors relative locations.
+ * The pure verification core: parsing, key selection, and the cryptographic
+ * check, given already-resolved material. No file I/O, no network calls, no
+ * clock — deterministic in `text` and `material` (webcrypto's Ed25519 verify
+ * is itself deterministic). This is what the `vectors/verify/` corpus pins.
+ */
+export async function verifyResolved(
+  text: string,
+  material: ResolvedMaterial,
+  implemented: AlgorithmImplemented = () => true
+): Promise<SignatureResult> {
+  void implemented; // unused until a second algorithm row exists (pqc-design/design-v1.md Port 1+)
+
+  if (isLoadError(material.rawSignature)) {
+    return { status: "unverifiable", detail: `cannot load signature: ${material.rawSignature.error}` };
+  }
+  const rawSig = material.rawSignature;
+
+  // Locate the signature (and possibly an embedded key + key id).
+  let signatureMaterial: string;
+  let embeddedKey: string | undefined;
+  let keyId: string | undefined = material.manifestKeyId;
+  try {
+    const envelope = JSON.parse(rawSig) as Record<string, unknown>;
+    signatureMaterial = String(envelope["signature"] ?? "");
+    embeddedKey = envelope["public_key"] === undefined ? undefined : String(envelope["public_key"]);
+    keyId = envelope["key_id"] === undefined ? keyId : String(envelope["key_id"]);
+    const alg = envelope["algorithm"] === undefined ? undefined : String(envelope["algorithm"]);
+    if (alg && !/^(ed25519|eddsa)$/i.test(alg)) {
+      return { status: "unverifiable", detail: `unsupported signature algorithm '${alg}'`, keyId };
+    }
+  } catch {
+    signatureMaterial = rawSig; // raw base64/hex signature file
+  }
+  const sigBytes = decodeBytes(signatureMaterial);
+  if (!sigBytes || sigBytes.length !== 64) {
+    return { status: "invalid", detail: "signature is not 64 ed25519 signature bytes", keyId };
+  }
+
+  // Locate the public key. A pinned key always wins; otherwise the manifest's
+  // declared key; the key embedded in the signature envelope is the last
+  // resort (self-attesting — fine for integrity, weak for identity).
+  let keyMaterial: string;
+  let via: "pinned key" | "declared key" | "envelope key";
+  if (material.pinnedKey !== undefined) {
+    if (isLoadError(material.pinnedKey)) {
+      return { status: "unverifiable", detail: `cannot load public key: ${material.pinnedKey.error}`, keyId };
+    }
+    keyMaterial = material.pinnedKey;
+    via = "pinned key";
+  } else if (material.declaredKey !== undefined) {
+    if (isLoadError(material.declaredKey)) {
+      if (embeddedKey) {
+        keyMaterial = embeddedKey; // declared key unreachable; fall back to envelope key
+      } else {
+        return { status: "unverifiable", detail: `cannot load public key: ${material.declaredKey.error}`, keyId };
+      }
+    } else {
+      keyMaterial = material.declaredKey;
+    }
+    via = "declared key";
+  } else if (embeddedKey) {
+    keyMaterial = embeddedKey;
+    via = "envelope key";
+  } else {
+    return { status: "unverifiable", detail: "no public key available", keyId };
+  }
+
+  let key: webcrypto.CryptoKey;
+  try {
+    key = await importPublicKey(keyMaterial);
+  } catch (e) {
+    return { status: "unverifiable", detail: `cannot import public key: ${e instanceof Error ? e.message : String(e)}`, keyId };
+  }
+
+  const enc = new TextEncoder();
+  // Verify the exact bytes; retry with a single trailing newline normalized,
+  // which survives editor/git end-of-file differences without weakening the check.
+  const candidates = [text, text.replace(/\n*$/, "\n")];
+  for (const candidate of candidates) {
+    if (await webcrypto.subtle.verify("Ed25519", key, sigBytes, enc.encode(candidate))) {
+      return { status: "verified", detail: `ed25519 signature verified (${via})`, keyId };
+    }
+  }
+  return { status: "invalid", detail: "ed25519 signature does not match manifest bytes", keyId };
+}
+
+/**
+ * Verify manifest text against its signing block. `source` (path or URL the
+ * manifest was loaded from) anchors relative locations. Resolve layer only —
+ * does I/O, then delegates every decision to `verifyResolved`.
  */
 export async function verifyManifestText(
   text: string,
@@ -103,76 +257,18 @@ export async function verifyManifestText(
   }
   const fetchText = options.fetchText ?? makeDefaultFetchText(options.fetchGuard ?? {});
 
-  // Locate the signature (and possibly an embedded key + key id).
-  let signatureMaterial: string;
-  let embeddedKey: string | undefined;
-  let keyId: string | undefined = signing.key_id;
-  try {
-    const rawSig = looksInline(signing.signature)
-      ? signing.signature
-      : await fetchText(resolveLocation(source, signing.signature));
-    try {
-      const envelope = JSON.parse(rawSig) as Record<string, unknown>;
-      signatureMaterial = String(envelope["signature"] ?? "");
-      embeddedKey = envelope["public_key"] === undefined ? undefined : String(envelope["public_key"]);
-      keyId = envelope["key_id"] === undefined ? keyId : String(envelope["key_id"]);
-      const alg = envelope["algorithm"] === undefined ? undefined : String(envelope["algorithm"]);
-      if (alg && !/^(ed25519|eddsa)$/i.test(alg)) {
-        return { status: "unverifiable", detail: `unsupported signature algorithm '${alg}'`, keyId };
-      }
-    } catch {
-      signatureMaterial = rawSig; // raw base64/hex signature file
-    }
-  } catch (e) {
-    return { status: "unverifiable", detail: `cannot load signature: ${e instanceof Error ? e.message : String(e)}` };
-  }
-  const sigBytes = decodeBytes(signatureMaterial);
-  if (!sigBytes || sigBytes.length !== 64) {
-    return { status: "invalid", detail: "signature is not 64 ed25519 signature bytes", keyId };
+  const material: ResolvedMaterial = {
+    rawSignature: await resolveText(signing.signature, source, fetchText),
+    manifestKeyId: signing.key_id,
+    schemeHint: signing.scheme,
+  };
+  // Mutually exclusive, exactly as the un-split code attempted them: a pinned
+  // key means the declared key is never even fetched.
+  if (options.trustedKey) {
+    material.pinnedKey = await resolveText(options.trustedKey, undefined, fetchText);
+  } else if (signing.public_key) {
+    material.declaredKey = await resolveText(signing.public_key, source, fetchText);
   }
 
-  // Locate the public key. A pinned key always wins; otherwise the manifest's
-  // signing.public_key; the key embedded in the signature envelope is the last
-  // resort (self-attesting — fine for integrity, weak for identity).
-  let keyMaterial: string;
-  try {
-    if (options.trustedKey) {
-      keyMaterial = looksInline(options.trustedKey)
-        ? options.trustedKey
-        : await fetchText(resolveLocation(undefined, options.trustedKey));
-    } else if (signing.public_key) {
-      keyMaterial = looksInline(signing.public_key)
-        ? signing.public_key
-        : await fetchText(resolveLocation(source, signing.public_key));
-    } else if (embeddedKey) {
-      keyMaterial = embeddedKey;
-    } else {
-      return { status: "unverifiable", detail: "no public key available", keyId };
-    }
-  } catch (e) {
-    if (embeddedKey && !options.trustedKey) {
-      keyMaterial = embeddedKey; // declared key unreachable; fall back to envelope key
-    } else {
-      return { status: "unverifiable", detail: `cannot load public key: ${e instanceof Error ? e.message : String(e)}`, keyId };
-    }
-  }
-
-  let key: webcrypto.CryptoKey;
-  try {
-    key = await importPublicKey(keyMaterial);
-  } catch (e) {
-    return { status: "unverifiable", detail: `cannot import public key: ${e instanceof Error ? e.message : String(e)}`, keyId };
-  }
-
-  const enc = new TextEncoder();
-  // Verify the exact bytes; retry with a single trailing newline normalized,
-  // which survives editor/git end-of-file differences without weakening the check.
-  const candidates = [text, text.replace(/\n*$/, "\n")];
-  for (const candidate of candidates) {
-    if (await webcrypto.subtle.verify("Ed25519", key, sigBytes, enc.encode(candidate))) {
-      const via = options.trustedKey ? "pinned key" : signing.public_key ? "declared key" : "envelope key";
-      return { status: "verified", detail: `ed25519 signature verified (${via})`, keyId };
-    }
-  }
-  return { status: "invalid", detail: "ed25519 signature does not match manifest bytes", keyId };
+  return verifyResolved(text, material);
 }

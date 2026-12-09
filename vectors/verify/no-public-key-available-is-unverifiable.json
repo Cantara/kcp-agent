@@ -1,0 +1,16 @@
+{
+  "name": "no-public-key-available-is-unverifiable",
+  "description": "no pinned key, no declared key, and a raw (non-envelope) signature with nothing embedded — there is simply no key to check against",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": null
+  },
+  "expect": {
+    "status": "unverifiable",
+    "detail": "no public key available"
+  }
+}

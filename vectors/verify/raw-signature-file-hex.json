@@ -1,0 +1,16 @@
+{
+  "name": "raw-signature-file-hex",
+  "description": "a raw signature file in hex (not base64) is decoded and verifies",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "4cccf0278f775b69d1a6638aee2a9d3f8c1161b50906a1b6406c18fec0bc925d5ef320d3d84b8c84defdcbc2fef31f9dfb3312a006ffe920faebc78e98570e03",
+    "declaredKey": "MCowBQYDK2VwAyEA2SmKW6Ap4apDiV/Mob8QJPzkN1zL8eJuOL+7ZREzIXQ=",
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (declared key)"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "cannot-import-public-key-is-unverifiable",
+  "description": "key material that decodes to bytes but isn't a valid key (wrong length) fails at import, not at the cryptographic check",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"EdDSA\",\"public_key\":\"BwcHBwcHBwcHBw==\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "unverifiable",
+    "detail": "cannot import public key: Invalid keyData"
+  }
+}

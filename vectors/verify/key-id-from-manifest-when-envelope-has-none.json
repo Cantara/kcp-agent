@@ -1,0 +1,17 @@
+{
+  "name": "key-id-from-manifest-when-envelope-has-none",
+  "description": "the manifest's own key_id is reported when the signature envelope (here: none — a raw file) doesn't supply one",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==",
+    "declaredKey": "MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=",
+    "pinnedKey": null,
+    "manifestKeyId": "manifest-key-2026",
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (declared key)",
+    "keyId": "manifest-key-2026"
+  }
+}

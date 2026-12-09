@@ -1,0 +1,16 @@
+{
+  "name": "signature-wrong-byte-length-is-invalid",
+  "description": "a signature that decodes to something other than 64 bytes is invalid before any cryptography runs",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"dG9vIHNob3J0\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "invalid",
+    "detail": "signature is not 64 ed25519 signature bytes"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "signature-load-error-is-unverifiable",
+  "description": "a signature that could not be fetched/read is unverifiable, and carries no keyId (today's exact shape)",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": {
+      "error": "404 Not Found"
+    },
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": "would-be-ignored",
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "unverifiable",
+    "detail": "cannot load signature: 404 Not Found"
+  }
+}
