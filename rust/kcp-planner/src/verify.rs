@@ -43,6 +43,27 @@
 //! implemented in this runtime"), and a hybrid *additional* signature is recorded
 //! as `unsupported` and never dropped. Port 5b adds the construction.
 //!
+//! ## Decided differences from the TypeScript reference
+//!
+//! Every one is fail-closed or wording only; none can turn a failing signature
+//! into `verified`.
+//!
+//! - **JSON nested deeper than 512.** The envelope reader refuses it (a Rust
+//!   stack overflow aborts the process), so an envelope carrying an ignored
+//!   member nested that deep is `invalid` here and can verify in the reference.
+//! - **A lone surrogate escape** in an envelope string (`"\ud83d"` on its own)
+//!   becomes U+FFFD in `keyId`/`detail`, because a Rust `String` cannot hold one.
+//!   The status is the same.
+//! - **"Invalid key type" vs "Invalid keyData"** in a LEGACY `cannot import public
+//!   key` detail. Both are the reference runtime's (OpenSSL's) wording, and both
+//!   are `unverifiable`. This port says "Invalid key type" for a structurally
+//!   well-formed SubjectPublicKeyInfo of RSA, RSA-PSS, DSA, DH, EC, X25519, X448
+//!   or Ed448, which is what the reference says for a valid key of those types.
+//!   It does not validate the foreign key itself, so a *corrupt* one (an EC point
+//!   off its curve) still reads "Invalid key type" here and "Invalid keyData"
+//!   there; and a key type only newer Node versions parse (ML-DSA, ML-KEM,
+//!   SLH-DSA) reads "Invalid keyData" here.
+//!
 //! The cryptography is behind the default `verify-ed25519` feature. The WASM build
 //! disables it (no filesystem to read a local `.sig`, and it drops the
 //! curve25519/ed25519 dependencies): the offline branches — unsigned / no
@@ -685,13 +706,67 @@ const ED25519_SPKI_PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b,
 /// Returns the 32 raw key bytes. Whether those bytes are a usable curve point is
 /// decided at verification time (a key that is not one verifies nothing, i.e.
 /// `invalid`), again as in the reference, which imports any 32 bytes.
+///
+/// The two error texts are the reference runtime's own (they end up in `detail`,
+/// which is contract): "Invalid key type" for a well-formed SubjectPublicKeyInfo
+/// of another key type (RSA, EC, X25519, …), "Invalid keyData" for anything else
+/// (vectors/verify/cannot-import-public-key-is-unverifiable.json).
 #[cfg(feature = "verify-ed25519")]
 fn import_public_key(material: &str) -> Result<[u8; 32], String> {
     let bytes = decode_bytes(material).ok_or_else(|| "unrecognized public key encoding".to_string())?;
     let raw = if bytes.len() == 32 { Some(bytes.as_slice()) } else { bytes.strip_prefix(&ED25519_SPKI_PREFIX).and_then(|rest| rest.get(..32)) };
-    // "Invalid keyData" is the reference runtime's own wording for a key that is
-    // not SPKI (vectors/verify/cannot-import-public-key-is-unverifiable.json).
-    raw.and_then(|raw| raw.try_into().ok()).ok_or_else(|| "Invalid keyData".to_string())
+    raw.and_then(|raw| raw.try_into().ok())
+        .ok_or_else(|| if is_foreign_spki(&bytes) { "Invalid key type" } else { "Invalid keyData" }.to_string())
+}
+
+/// The key types the reference runtime can parse from a SubjectPublicKeyInfo on
+/// every supported Node version, other than Ed25519: the DER content bytes of the
+/// algorithm OID, and the exact key length where the type fixes one.
+#[cfg(feature = "verify-ed25519")]
+const FOREIGN_SPKI_KEY_TYPES: [(&[u8], Option<usize>); 8] = [
+    (&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01], None), // rsaEncryption
+    (&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a], None), // RSASSA-PSS
+    (&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x03, 0x01], None), // dhKeyAgreement
+    (&[0x2a, 0x86, 0x48, 0xce, 0x38, 0x04, 0x01], None),             // DSA
+    (&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01], None),             // id-ecPublicKey
+    (&[0x2b, 0x65, 0x6e], Some(32)),                                 // X25519
+    (&[0x2b, 0x65, 0x6f], Some(56)),                                 // X448
+    (&[0x2b, 0x65, 0x71], Some(57)),                                 // Ed448
+];
+
+/// One DER element at the start of `bytes`: `(tag, content, rest)`. Definite
+/// lengths only, at most four length bytes; `None` when the element is cut short.
+#[cfg(feature = "verify-ed25519")]
+fn der_element(bytes: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+    let (&tag, rest) = bytes.split_first()?;
+    let (&first, rest) = rest.split_first()?;
+    let (len, rest) = if first < 0x80 {
+        (usize::from(first), rest)
+    } else {
+        let n = usize::from(first & 0x7f);
+        if n == 0 || n > 4 || rest.len() < n {
+            return None;
+        }
+        (rest[..n].iter().fold(0usize, |acc, b| (acc << 8) | usize::from(*b)), &rest[n..])
+    };
+    (rest.len() >= len).then(|| (tag, &rest[..len], &rest[len..]))
+}
+
+/// Is this a well-formed SubjectPublicKeyInfo of a key type other than Ed25519?
+/// Structural only — `SEQUENCE { SEQUENCE { OID, … }, BIT STRING }` naming one of
+/// [`FOREIGN_SPKI_KEY_TYPES`] — and, like the reference runtime, indifferent to
+/// bytes after the outer SEQUENCE. It only picks between two `unverifiable`
+/// wordings; no such key is ever used.
+#[cfg(feature = "verify-ed25519")]
+fn is_foreign_spki(bytes: &[u8]) -> bool {
+    const SEQUENCE: u8 = 0x30;
+    const OID: u8 = 0x06;
+    const BIT_STRING: u8 = 0x03;
+    let Some((SEQUENCE, spki, _trailing)) = der_element(bytes) else { return false };
+    let Some((SEQUENCE, algorithm, after_algorithm)) = der_element(spki) else { return false };
+    let Some((OID, oid, _parameters)) = der_element(algorithm) else { return false };
+    let Some((BIT_STRING, [0, key @ ..], [])) = der_element(after_algorithm) else { return false };
+    FOREIGN_SPKI_KEY_TYPES.iter().any(|(known, key_len)| *known == oid && key_len.is_none_or(|n| n == key.len()))
 }
 
 // ── network resolve layer ────────────────────────────────────────────────────

@@ -160,3 +160,96 @@ fn local_manifest_require_signature_passes_for_verified_signed_manifest() {
     );
     assert!(stdout(&o).contains("\"status\": \"verified\""));
 }
+
+// ── the REGISTRY profile through the CLI (`examples/sealed-hybrid`) ──────────
+// The same wiring, on a dual-signed envelope: an EdDSA top level plus an
+// ML-DSA-65-Ed25519 additional signature this build cannot check.
+
+fn signature_block(o: &Output) -> serde_json::Value {
+    let plan: serde_json::Value = serde_json::from_str(&stdout(o)).unwrap_or_else(|e| panic!("plan --json output: {}\n{}", e, stdout(o)));
+    plan["signature"].clone()
+}
+
+/// The hybrid public key carried by the example's additional signature.
+fn sealed_hybrid_key() -> String {
+    let sig = std::fs::read_to_string(examples_dir().join("sealed-hybrid/knowledge.yaml.sig")).expect("read sealed-hybrid signature");
+    let envelope: serde_json::Value = serde_json::from_str(&sig).expect("envelope json");
+    let additional = &envelope["additional_signatures"][0];
+    assert_eq!(additional["algorithm"], "ML-DSA-65-Ed25519");
+    additional["public_key"].as_str().expect("public_key").to_string()
+}
+
+#[test]
+fn dual_signed_manifest_reports_the_unchecked_hybrid_signature_in_json() {
+    let sealed_hybrid = examples_dir().join("sealed-hybrid");
+    let o = run(&["plan", "task", "--manifest", sealed_hybrid.to_str().unwrap(), "--require-signature", "--json"]);
+    assert!(o.status.success(), "the EdDSA top level verifies, got exit {:?}\nstderr: {}", o.status.code(), stderr(&o));
+    assert_eq!(
+        signature_block(&o),
+        serde_json::json!({
+            "status": "verified",
+            "detail": "EdDSA signature verified (envelope key)",
+            "keyId": "sealed-hybrid-eddsa-2026",
+            "algorithm": "EdDSA",
+            "quantumSafe": false,
+            "additional": [{ "keyId": "sealed-hybrid-mldsa65-ed25519-2026", "algorithm": "ML-DSA-65-Ed25519", "status": "unsupported" }],
+        })
+    );
+}
+
+#[test]
+fn pinned_hybrid_key_is_never_reported_verified_without_an_ml_dsa_verifier() {
+    // This build has no ML-DSA construction. Pinning the hybrid key asks for a
+    // check it cannot make, so the answer is `unverifiable` — never `verified`,
+    // never `quantumSafe: true` on the strength of the EdDSA signature alone.
+    let sealed_hybrid = examples_dir().join("sealed-hybrid");
+    let key = sealed_hybrid_key();
+    let o = run(&["plan", "task", "--manifest", sealed_hybrid.to_str().unwrap(), "--trust-key", &key, "--json"]);
+    assert_eq!(
+        signature_block(&o),
+        serde_json::json!({
+            "status": "unverifiable",
+            "detail": "pinned key requires 'ML-DSA-65-Ed25519', which is not implemented in this runtime",
+            "keyId": "sealed-hybrid-eddsa-2026",
+        })
+    );
+
+    let o = run(&["plan", "task", "--manifest", sealed_hybrid.to_str().unwrap(), "--trust-key", &key, "--require-signature", "--json"]);
+    assert!(!o.status.success(), "--require-signature must refuse an unverifiable pin, got exit {:?}\nstdout: {}", o.status.code(), stdout(&o));
+    assert!(stderr(&o).contains("signature required but unverifiable"), "got: {}", stderr(&o));
+    assert!(!stdout(&o).contains("\"status\": \"verified\""), "got: {}", stdout(&o));
+}
+
+#[test]
+fn dual_signed_manifest_unloadable_trust_key_never_falls_back_to_the_envelope_key() {
+    let sealed_hybrid = examples_dir().join("sealed-hybrid");
+    let missing = examples_dir().join("sealed-hybrid/no-such-key.pem");
+    let args = ["plan", "task", "--manifest", sealed_hybrid.to_str().unwrap(), "--trust-key", missing.to_str().unwrap(), "--json"];
+    let block = signature_block(&run(&args));
+    assert_eq!(block["status"], "unverifiable", "got: {}", block);
+    assert!(block["detail"].as_str().is_some_and(|d| d.starts_with("cannot load public key: ")), "got: {}", block);
+
+    let o = run(&[&args[..], &["--require-signature"]].concat());
+    assert!(!o.status.success(), "--require-signature must refuse an unloadable pin, got exit {:?}\nstdout: {}", o.status.code(), stdout(&o));
+    assert!(stderr(&o).contains("signature required but unverifiable"), "got: {}", stderr(&o));
+}
+
+#[test]
+fn dual_signed_manifest_tampered_is_invalid() {
+    // A copy of the example with one manifest byte changed, in a scratch
+    // directory under the build's own temp dir.
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sealed-hybrid-tampered");
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    for file in ["knowledge.yaml", "knowledge.yaml.sig", "ledger.md"] {
+        std::fs::copy(examples_dir().join("sealed-hybrid").join(file), dir.join(file)).expect("copy example file");
+    }
+    let manifest = std::fs::read_to_string(dir.join("knowledge.yaml")).expect("read manifest");
+    let tampered = manifest.replace("project: sealed-hybrid-ledger", "project: sealed-hybrid-ledger-tampered");
+    assert_ne!(tampered, manifest);
+    std::fs::write(dir.join("knowledge.yaml"), tampered).expect("write tampered manifest");
+
+    let o = run(&["plan", "task", "--manifest", dir.to_str().unwrap(), "--json"]);
+    assert!(!o.status.success(), "a tampered manifest must fail, got exit {:?}\nstdout: {}", o.status.code(), stdout(&o));
+    assert!(stderr(&o).contains("signature invalid"), "got: {}", stderr(&o));
+    assert!(!stdout(&o).contains("\"status\": \"verified\""), "got: {}", stdout(&o));
+}
