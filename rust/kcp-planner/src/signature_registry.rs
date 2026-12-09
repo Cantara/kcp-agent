@@ -11,14 +11,23 @@
 //! loaded at run time, with a test comparing every claimed row against that file
 //! (`tests/signature_registry_conformance.rs`).
 //!
-//! **Scope of this port.** [`REGISTRY`] claims BOTH rows' data, so Rust's table
-//! matches TypeScript's and Java's. Only `ed25519-pure` has a construction wired.
-//! `rfc10073-mldsa-ed25519` (the real ML-DSA-65+Ed25519 hybrid, RFC-0033 §4) is
-//! Port 5b's addition — no ML-DSA dependency exists in this crate yet. Until then
-//! [`is_algorithm_implemented`] reports `ML-DSA-65-Ed25519` as NOT implemented in
-//! this runtime — never a crash, never a false accept — purely because no
-//! construction is wired for its row; no self-test is even attempted (RFC-0032
-//! §4.5, RFC-0033 §3.5: the hybrid is optional for verifiers).
+//! **Constructions.** [`REGISTRY`] claims BOTH rows' data, so Rust's table
+//! matches TypeScript's and Java's. `ed25519-pure` is always wired (with the
+//! `verify-ed25519` feature). `rfc10073-mldsa-ed25519` — the real
+//! ML-DSA-65+Ed25519 hybrid of RFC-0033 §4, "Port 5b" — is wired only with the
+//! `verify-mldsa` Cargo feature (default-on for the CLI), which brings in the
+//! `fips204` crate; the construction itself lives in `signature_mldsa.rs`.
+//!
+//! Whether the hybrid row is "implemented in this runtime" is decided by
+//! [`is_algorithm_implemented`], and by nothing else:
+//!
+//! - **with `verify-mldsa`**: by the three-step known-answer self-test of
+//!   RFC-0033 §4.5, run lazily once per process and memoised;
+//! - **without it**: no construction is wired for the row, so it is reported as
+//!   NOT implemented — never a crash, never a false accept — and no self-test is
+//!   even attempted (RFC-0032 §4.5, RFC-0033 §3.5: the hybrid is optional for
+//!   verifiers). `verify.rs` then answers `unverifiable` for a hybrid top level
+//!   and records a hybrid additional signature as `unsupported`.
 //!
 //! `verify.rs`'s LEGACY profile does NOT call [`verify_candidate`]: that function's
 //! exact-length gate (`public_key_len`/`signature_len`) only matches the REGISTRY
@@ -59,7 +68,8 @@ pub struct SignatureAlgorithmRow<'a> {
 /// The production registry table. Field for field identical to the vendored
 /// `vectors/signature/registry/signature-algorithms.json`. `ML-DSA-65-Ed25519` is
 /// reachable only through the REGISTRY profile's strict candidate dispatch — never
-/// through LEGACY — and has no construction in this build (see the module doc).
+/// through LEGACY — and has a construction only in a build with the `verify-mldsa`
+/// feature (see the module doc).
 pub const REGISTRY: &[SignatureAlgorithmRow<'static>] = &[
     SignatureAlgorithmRow {
         name: "EdDSA",
@@ -112,8 +122,9 @@ mod crypto {
     /// function per algorithm.
     pub type Construction = fn(key: &[u8; 32], signature: &[u8], message: &[u8]) -> bool;
 
-    /// The constructions this build can run, by registry `construction` name.
-    /// `rfc10073-mldsa-ed25519` is deliberately absent (Port 5b).
+    /// The single-imported-key constructions this build can run, by registry
+    /// `construction` name. `rfc10073-mldsa-ed25519` is not of this shape — it
+    /// needs two keys — and is dispatched through [`raw_construction_for`].
     pub fn construction_for(name: &str) -> Option<Construction> {
         match name {
             "ed25519-pure" => Some(ed25519_pure),
@@ -128,7 +139,10 @@ mod crypto {
     /// bytes, simply do not verify: the reference imports any 32 bytes as a key
     /// and reports the failure at verification time, so this must not surface as
     /// an import error.
-    fn ed25519_pure(key: &[u8; 32], signature: &[u8], message: &[u8]) -> bool {
+    ///
+    /// `pub(crate)` so the hybrid construction's Ed25519 half goes through this
+    /// same function rather than a second Ed25519 call site.
+    pub(crate) fn ed25519_pure(key: &[u8; 32], signature: &[u8], message: &[u8]) -> bool {
         let Ok(verifying_key) = VerifyingKey::from_bytes(key) else {
             return false;
         };
@@ -136,6 +150,35 @@ mod crypto {
             return false;
         };
         verifying_key.verify(message, &Signature::from_bytes(sig_bytes)).is_ok()
+    }
+
+    /// A construction that needs more than one imported key (the hybrid: an
+    /// ML-DSA-65 key and an Ed25519 key) and so cannot fit the single-key
+    /// [`Construction`] shape. It takes the row and the RAW (not yet imported)
+    /// candidate bytes and does its own splitting and key import — the same
+    /// second, parallel map the TypeScript reference calls `RAW_CONSTRUCTIONS`.
+    /// `ed25519-pure`, [`construction_for`] and the LEGACY profile's call site
+    /// are untouched by its existence.
+    pub type RawConstruction = fn(row: &SignatureAlgorithmRow<'_>, public_key: &[u8], signature: &[u8], message: &[u8]) -> bool;
+
+    /// The raw constructions this build can run, by registry `construction`
+    /// name. With the `verify-mldsa` feature: `rfc10073-mldsa-ed25519`. Without
+    /// it: none — which is exactly what makes [`is_algorithm_implemented`]
+    /// report the hybrid row as not implemented.
+    pub fn raw_construction_for(name: &str) -> Option<RawConstruction> {
+        match name {
+            #[cfg(feature = "verify-mldsa")]
+            "rfc10073-mldsa-ed25519" => Some(rfc10073_mldsa_ed25519),
+            _ => None,
+        }
+    }
+
+    /// Production dispatch for the hybrid: always under the row's own fixed
+    /// application context (`context_override` is `None`). Only tests ever vary
+    /// the context, and they call the construction function directly.
+    #[cfg(feature = "verify-mldsa")]
+    fn rfc10073_mldsa_ed25519(row: &SignatureAlgorithmRow<'_>, public_key: &[u8], signature: &[u8], message: &[u8]) -> bool {
+        crate::signature_mldsa::verify_rfc10073_mldsa_ed25519(row, public_key, signature, message, None)
     }
 
     /// Import a row's public key bytes (its exact registered encoding — a full
@@ -168,18 +211,20 @@ mod crypto {
     // ── capability detection (RFC-0032 §4.5, RFC-0033 §4.5) ──────────────────
     //
     // "Implemented in the current runtime" is decided ONLY by a known-answer
-    // self-test, never by a version check or by whether a key merely imports. No
-    // construction this build has needs one (`ed25519-pure` needs none, and
-    // `is_row_implemented` never consults the predicate for EdDSA at all), so
-    // `construction_self_test` has no entries. The lookup and its memo are kept so
-    // Port 5b can add `rfc10073-mldsa-ed25519`'s real three-step self-test here
-    // without reshaping this module.
+    // self-test, never by a version check or by whether a key merely imports.
+    // `ed25519-pure` needs none (and `is_row_implemented` never consults the
+    // predicate for EdDSA at all); `rfc10073-mldsa-ed25519` has the three-step
+    // self-test of RFC-0033 §4.5.
 
     /// The self-test for a construction, if it needs one. Keyed by construction
     /// name, not row name: the result is a property of the construction's code
     /// running against this build's crypto backend.
-    fn construction_self_test(_construction: &str) -> Option<fn() -> bool> {
-        None
+    fn construction_self_test(construction: &str) -> Option<fn() -> bool> {
+        match construction {
+            #[cfg(feature = "verify-mldsa")]
+            "rfc10073-mldsa-ed25519" => Some(crate::signature_mldsa::self_test),
+            _ => None,
+        }
     }
 
     /// Lazy-once per process (design-v1.md §3): the self-test runs on first use of
@@ -199,14 +244,15 @@ mod crypto {
     /// True if `algorithm` is a registered name whose construction this build can
     /// actually run. This is the REAL predicate production code passes as the
     /// `implemented` argument (`verify.rs`'s resolve layers) — never a stand-in;
-    /// only tests pass one. `ML-DSA-65-Ed25519` has no construction wired yet
-    /// (Port 5b), so this returns `false` for it: reported as "not implemented in
-    /// this runtime", never a crash, never a false accept.
+    /// only tests pass one. For `ML-DSA-65-Ed25519`: the self-test result in a
+    /// build with the `verify-mldsa` feature; `false` in a build without it,
+    /// where no construction is wired — reported as "not implemented in this
+    /// runtime", never a crash, never a false accept.
     pub fn is_algorithm_implemented(algorithm: &str) -> bool {
         let Some(row) = find_row(REGISTRY, algorithm) else {
             return false;
         };
-        if construction_for(row.construction).is_none() {
+        if construction_for(row.construction).is_none() && raw_construction_for(row.construction).is_none() {
             return false;
         }
         is_construction_implemented(row.construction)
@@ -252,6 +298,11 @@ mod crypto {
         if !is_row_implemented(row, implemented) {
             return false;
         }
+        // A construction needing more than one imported key (the hybrid) is
+        // looked up first, in its own map. `ed25519-pure` has no entry there.
+        if let Some(raw_construction) = raw_construction_for(row.construction) {
+            return raw_construction(row, candidate.public_key, candidate.signature, message);
+        }
         let Some(construction) = construction_for(row.construction) else {
             return false;
         };
@@ -259,5 +310,27 @@ mod crypto {
             return false;
         };
         construction(&key, candidate.signature, message)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// `ed25519-pure` needs no self-test; the hybrid construction has one
+        /// exactly when it is compiled in — and then it is consulted, memoised,
+        /// and passes.
+        #[test]
+        fn self_tests_are_wired_for_the_constructions_that_need_one() {
+            assert!(construction_self_test("ed25519-pure").is_none());
+            assert!(construction_self_test("no-such-construction").is_none());
+            assert!(is_construction_implemented("ed25519-pure"));
+            assert_eq!(construction_self_test("rfc10073-mldsa-ed25519").is_some(), cfg!(feature = "verify-mldsa"));
+            assert_eq!(raw_construction_for("rfc10073-mldsa-ed25519").is_some(), cfg!(feature = "verify-mldsa"));
+            assert_eq!(is_algorithm_implemented("ML-DSA-65-Ed25519"), cfg!(feature = "verify-mldsa"));
+            if let Some(self_test) = construction_self_test("rfc10073-mldsa-ed25519") {
+                assert!(self_test());
+                assert!(is_construction_implemented("rfc10073-mldsa-ed25519"));
+            }
+        }
     }
 }

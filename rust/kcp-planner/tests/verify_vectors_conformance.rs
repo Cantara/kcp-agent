@@ -10,10 +10,14 @@
 //! Every field is compared exactly. There is no "compare by prefix" carve-out
 //! for platform wording here.
 //!
-//! "Port 5a": this build claims the `ML-DSA-65-Ed25519` row but has no
-//! construction for it, so a vector that depends on that row's capability must
-//! land on its `expect_if_unsupported` branch — "support is a property of the
-//! runtime". Port 5b flips those vectors to `expect`.
+//! "Support is a property of the runtime": a vector that depends on the
+//! `ML-DSA-65-Ed25519` row's capability carries two frozen outcomes, and which
+//! one this suite holds it to is decided by the REAL capability predicate, never
+//! by the test. With the `verify-mldsa` feature ("Port 5b") those vectors land on
+//! `expect` — the same `verified` outcome the TypeScript and Java ports produce,
+//! with zero fixture edits. In a build without it they land on
+//! `expect_if_unsupported`. Both builds are pinned below, and the default build
+//! additionally replays the unsupported branch by turning the row off.
 #![cfg(feature = "verify-ed25519")]
 
 use kcp_planner::signature_registry::is_algorithm_implemented;
@@ -205,23 +209,97 @@ fn non_hybrid_vectors_are_held_to_the_reference_expect() {
     }
 }
 
-/// Port 5a's capability statement, pinned: this build has no ML-DSA construction,
-/// so every vector that carries an `expect_if_unsupported` for the hybrid row is
+/// The three vectors whose outcome depends on the hybrid row's capability.
+const CAPABILITY_DEPENDENT: [&str; 3] = ["registry-dual-eddsa-and-hybrid-additional", "registry-hybrid-only-verified", "registry-pinned-hybrid-key-verified"];
+
+/// Port 5b's capability flip, pinned: with the `verify-mldsa` feature the hybrid
+/// row is implemented, so NO vector falls back to `expect_if_unsupported` — the
+/// three capability-dependent vectors are held to the reference's own `expect`,
+/// and each really is decided by a hybrid verification: `quantumSafe: true` when
+/// the hybrid is the top level or the pinned key, and `status: "verified"` (no
+/// longer `unsupported`) when it is an additional signature. No fixture was
+/// edited to get here; the same files Port 5a ran now take their other branch.
+#[cfg(feature = "verify-mldsa")]
+#[test]
+fn hybrid_vectors_land_on_the_reference_expect() {
+    assert!(is_algorithm_implemented("ML-DSA-65-Ed25519"), "a build with `verify-mldsa` implements the hybrid row");
+    let outcomes = outcomes();
+    let fallbacks: Vec<&str> = outcomes.iter().filter(|o| o.branch == Branch::ExpectIfUnsupported).map(|o| o.name.as_str()).collect();
+    assert!(fallbacks.is_empty(), "no vector may use a fallback expectation in this build: {:?}", fallbacks);
+
+    let by_name = |name: &str| outcomes.iter().find(|o| o.name == name).unwrap_or_else(|| panic!("vector {} is missing", name));
+    for name in CAPABILITY_DEPENDENT {
+        let o = by_name(name);
+        assert!(o.touches_hybrid, "{}", name);
+        assert_eq!(o.branch, Branch::Expect, "{}", name);
+        assert_eq!(o.actual, o.expected, "{}", name);
+        assert_eq!(o.actual.status, "verified", "{}", name);
+    }
+    for name in ["registry-hybrid-only-verified", "registry-pinned-hybrid-key-verified"] {
+        let o = by_name(name);
+        assert_eq!(o.actual.algorithm.as_deref(), Some("ML-DSA-65-Ed25519"), "{}", name);
+        assert_eq!(o.actual.quantum_safe, Some(true), "{}", name);
+    }
+    assert_eq!(by_name("registry-hybrid-only-verified").actual.detail, "ML-DSA-65-Ed25519 signature verified (envelope key)");
+    assert_eq!(by_name("registry-pinned-hybrid-key-verified").actual.detail, "ML-DSA-65-Ed25519 signature verified (pinned key)");
+    // The dual-signed one is still accepted on its EdDSA top level (RFC-0033 R3:
+    // without a pinned hybrid key nothing changes for the consumer) — but the
+    // hybrid additional signature is now checked, and says so.
+    let dual = by_name("registry-dual-eddsa-and-hybrid-additional");
+    assert_eq!(dual.actual.algorithm.as_deref(), Some("EdDSA"));
+    assert_eq!(dual.actual.quantum_safe, Some(false));
+    let additional = dual.actual.additional.as_ref().expect("additional");
+    assert_eq!(additional.len(), 1);
+    assert_eq!((additional[0].algorithm.as_str(), additional[0].status.as_str()), ("ML-DSA-65-Ed25519", "verified"));
+
+    let downgrade = by_name("registry-pinned-hybrid-key-downgrade-is-invalid");
+    assert_eq!(downgrade.branch, Branch::Expect);
+    assert_eq!(downgrade.actual, downgrade.expected);
+    assert_eq!(downgrade.actual.status, "invalid");
+}
+
+/// The unsupported branch, replayed in ANY build by turning the hybrid row off
+/// with the predicate (as the vector generator itself computes
+/// `expect_if_unsupported`): every capability-dependent vector then reproduces
+/// its frozen fallback exactly. In a build with `verify-mldsa` this shows the
+/// predicate is honoured although a construction exists — the row being switched
+/// off can never be overridden by the code being present.
+#[test]
+fn hybrid_vectors_reproduce_expect_if_unsupported_when_the_row_is_turned_off() {
+    let mut seen = Vec::new();
+    for (_, _, v) in load_vectors() {
+        let Some(expected) = v.expect_if_unsupported.and_then(|mut by_algorithm| by_algorithm.remove("ML-DSA-65-Ed25519")) else {
+            continue;
+        };
+        let material = ResolvedMaterial {
+            raw_signature: v.material.raw_signature.into(),
+            declared_key: v.material.declared_key.map(Into::into),
+            pinned_key: v.material.pinned_key.map(Into::into),
+            manifest_key_id: v.material.manifest_key_id,
+            scheme_hint: v.material.scheme_hint,
+        };
+        let actual = verify_resolved(&v.text, &material, &|algorithm| algorithm != "ML-DSA-65-Ed25519" && is_algorithm_implemented(algorithm));
+        let expected: SignatureResult = expected.into();
+        assert_eq!(actual, expected, "{}", v.name);
+        assert_ne!(actual.quantum_safe, Some(true), "{}", v.name);
+        seen.push(v.name);
+    }
+    assert_eq!(seen, CAPABILITY_DEPENDENT);
+}
+
+/// A build WITHOUT `verify-mldsa`, pinned: there is no ML-DSA construction, so
+/// every vector that carries an `expect_if_unsupported` for the hybrid row is
 /// decided by it — `unverifiable` when the hybrid is the top-level algorithm, and
 /// recorded as `unsupported` (never dropped, never `verified`) when it is an
-/// additional signature. Port 5b wires the construction and must change this
-/// test, deliberately, to the `expect` branch.
+/// additional signature.
+#[cfg(not(feature = "verify-mldsa"))]
 #[test]
 fn hybrid_vectors_land_on_expect_if_unsupported() {
-    assert!(!is_algorithm_implemented("ML-DSA-65-Ed25519"), "Port 5a has no ML-DSA construction");
+    assert!(!is_algorithm_implemented("ML-DSA-65-Ed25519"), "a build without `verify-mldsa` has no ML-DSA construction");
     let outcomes = outcomes();
     let unsupported: Vec<&Outcome> = outcomes.iter().filter(|o| o.branch == Branch::ExpectIfUnsupported).collect();
     let names: Vec<&str> = unsupported.iter().map(|o| o.name.as_str()).collect();
-    assert_eq!(
-        names,
-        ["registry-dual-eddsa-and-hybrid-additional", "registry-hybrid-only-verified", "registry-pinned-hybrid-key-verified"],
-        "the vectors whose outcome depends on the hybrid row's capability"
-    );
+    assert_eq!(names, CAPABILITY_DEPENDENT, "the vectors whose outcome depends on the hybrid row's capability");
     for o in &unsupported {
         assert!(o.touches_hybrid, "{}", o.name);
         assert_eq!(o.actual, o.expected, "{}", o.name);

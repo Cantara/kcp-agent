@@ -22,8 +22,17 @@ exclude = ["fixtures/", "tests/"]
 # MCP server, replay) — tokio + reqwest. Also default-on for the CLI; the WASM
 # build (`default-features = false`) drops it, since tokio/reqwest don't target
 # wasm32 and a browser has no raw sockets.
-default = ["verify-ed25519", "network"]
+#
+# `verify-mldsa` adds the `rfc10073-mldsa-ed25519` construction (RFC-0033 §4): the
+# `ML-DSA-65-Ed25519` hybrid row, verified as two independent calls (ML-DSA-65
+# through `fips204`, Ed25519 through `ed25519-dalek`) joined by an AND. Default-on
+# for the CLI. Without it the registry still claims the row's data, but no
+# construction is wired, so the row is reported as "not implemented in this
+# runtime" (fail-closed: `unverifiable` / `unsupported`, never a false accept).
+# The WASM build (`default-features = false`) is unaffected.
+default = ["verify-ed25519", "verify-mldsa", "network"]
 verify-ed25519 = ["dep:ed25519-dalek"]
+verify-mldsa = ["verify-ed25519", "dep:fips204"]
 network = ["verify-ed25519", "dep:tokio", "dep:reqwest"]
 
 [dependencies]
@@ -34,6 +43,14 @@ sha2 = "0.10"
 # Offline ed25519 manifest-signature verification (base64/hex/SPKI parsing is
 # hand-rolled to avoid extra deps). Optional — see the `verify-ed25519` feature.
 ed25519-dalek = { version = "2", default-features = false, optional = true }
+# ML-DSA-65 verification for the hybrid row (`verify-mldsa` feature). Pure Rust,
+# `no_std`, no `unsafe`, no heap; verification only (`default-rng` is off, so no
+# RNG is pulled in). Pinned exactly: this is the version probed against the 26
+# vendored vectors (.claude/pqc-design/design-v1.md §3.3, Q1 — the maintainer's
+# choice of crate). A bump is a deliberate act, re-run against the vectors and
+# the `ml-dsa` oracle; the RFC-0033 §4.5 self-test additionally turns a bump that
+# breaks context handling into "unsupported" instead of "wrong".
+fips204 = { version = "=0.5.0", default-features = false, features = ["ml-dsa-65"], optional = true }
 # The remote layer (`network` feature). rustls (no OpenSSL) keeps the build
 # self-contained; manual redirect handling enforces the SSRF guard on every hop.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-std", "io-util"], optional = true }
@@ -41,6 +58,34 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 
 [dev-dependencies]
 glob = "0.3"
+# Test-only differential oracle for the hybrid construction: an independent
+# ML-DSA implementation (RustCrypto) that every vector, and a few thousand
+# mutated and freshly signed inputs, are also run through
+# (tests/signature_mldsa_conformance.rs). Never on the verification path — the
+# Rust counterpart of Bouncy Castle's composite SPI in the Java port's tests.
+ml-dsa = { version = "=0.1.2", default-features = false }
+
+# The lattice and curve arithmetic is 20-50x slower unoptimised, and the hybrid
+# tests run a few thousand verifications (every vector, bit-flip mutations,
+# differential fuzzing against the oracle). Optimise just those crates in the
+# dev/test profile; overflow checks and debug assertions stay on, and the
+# release profile is unaffected.
+[profile.dev.package.fips204]
+opt-level = 3
+[profile.dev.package.sha3]
+opt-level = 3
+[profile.dev.package.keccak]
+opt-level = 3
+[profile.dev.package.ml-dsa]
+opt-level = 3
+[profile.dev.package.module-lattice]
+opt-level = 3
+[profile.dev.package.shake]
+opt-level = 3
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
 
 [[bin]]
 name = "kcp-planner"

@@ -37,11 +37,15 @@
 //!   `additional_signatures`, and the key-selection rules of design-v1.md §1.4
 //!   (Decision D3), mapped onto the four statuses per §1.3 (Decision D2).
 //!
-//! This is "Port 5a": everything except real ML-DSA cryptography. The registry
-//! claims the `ML-DSA-65-Ed25519` row's data, but no construction is wired for it,
-//! so an envelope whose top-level algorithm is the hybrid is `unverifiable` ("not
-//! implemented in this runtime"), and a hybrid *additional* signature is recorded
-//! as `unsupported` and never dropped. Port 5b adds the construction.
+//! The hybrid row (`ML-DSA-65-Ed25519`, RFC-0033) is verified for real in a build
+//! with the `verify-mldsa` feature — default-on for the CLI — through the
+//! `rfc10073-mldsa-ed25519` construction (`signature_mldsa.rs`). In a build
+//! without it the registry still claims the row's data but no construction is
+//! wired, so an envelope whose top-level algorithm is the hybrid is `unverifiable`
+//! ("not implemented in this runtime"), a hybrid *additional* signature is
+//! recorded as `unsupported` and never dropped, and a pinned hybrid key is
+//! `unverifiable` — never a `verified` on the strength of another signature.
+//! Nothing in this file knows which build it is: it only asks `implemented`.
 //!
 //! ## Decided differences from the TypeScript reference
 //!

@@ -2,11 +2,16 @@
 //! testing Port 5a: each test here fails if one specific check in `verify.rs` (or
 //! one field in `json.rs`) is removed, where the vector corpus alone would still
 //! pass. Several of them are the difference between fail-closed and fail-open —
-//! above all the pinned-hybrid-key test, the one line that keeps this build (no
-//! ML-DSA construction) from reporting a quantum-safe `verified`.
+//! above all the pinned-hybrid-key test, the one line that keeps a runtime that
+//! cannot check the hybrid from reporting a quantum-safe `verified`.
 //!
 //! Every expected status/`detail` was taken from the TypeScript reference's
-//! `verifyResolved` on the same input, with the hybrid row reported unsupported.
+//! `verifyResolved` on the same input — with the hybrid row reported unsupported
+//! for the "unimplemented" cases, and implemented for the "Port 5b" cases at the
+//! end of the REGISTRY section. The unimplemented cases run in EVERY build: in
+//! one without the `verify-mldsa` feature through the real predicate, and in one
+//! with it by turning the row off, so the fail-closed lines stay mutation-tested
+//! now that the default build can verify the hybrid.
 //! Fixtures are the repo's own: `examples/sealed` (a LEGACY envelope),
 //! `examples/sealed-hybrid` (EdDSA top level + a hybrid additional signature) and
 //! two REGISTRY vectors, mutated in place.
@@ -63,6 +68,13 @@ fn verify(text: &str, material: &ResolvedMaterial) -> SignatureResult {
     verify_resolved(text, material, &is_algorithm_implemented)
 }
 
+/// A runtime in which the hybrid row is NOT implemented: the real predicate in a
+/// build without `verify-mldsa`, and the same predicate with the row turned off
+/// in a build with it. Everything else is production's answer.
+fn verify_without_hybrid(text: &str, material: &ResolvedMaterial) -> SignatureResult {
+    verify_resolved(text, material, &|algorithm| algorithm != HYBRID && is_algorithm_implemented(algorithm))
+}
+
 #[track_caller]
 fn assert_result(actual: &SignatureResult, status: &str, detail: &str, key_id: &str) {
     assert_eq!((actual.status.as_str(), actual.detail.as_str(), actual.key_id.as_deref()), (status, detail, Some(key_id)));
@@ -107,14 +119,172 @@ const X25519_SPKI_PREFIX: [u8; 12] = [0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 
 /// by a candidate nothing verified, so the answer must be `unverifiable`.
 #[test]
 fn pinned_hybrid_key_is_unverifiable_while_the_hybrid_is_unimplemented() {
-    assert!(!is_algorithm_implemented(HYBRID), "Port 5a has no ML-DSA construction; Port 5b must revisit this test");
     let (text, sig) = example("sealed-hybrid");
     let additional = &envelope(&sig)["additional_signatures"][0];
     assert_eq!(additional["algorithm"], HYBRID);
     let hybrid_key = additional["public_key"].as_str().unwrap();
 
-    let result = verify(&text, &pinned(&sig, hybrid_key));
+    let result = verify_without_hybrid(&text, &pinned(&sig, hybrid_key));
     assert_result(&result, "unverifiable", "pinned key requires 'ML-DSA-65-Ed25519', which is not implemented in this runtime", "sealed-hybrid-eddsa-2026");
+    // Without a pin the EdDSA top level still decides, and the hybrid additional
+    // signature is surfaced as unsupported — never dropped, never `verified`.
+    let unpinned = verify_without_hybrid(&text, &material(&sig));
+    assert_result(&unpinned, "verified", "EdDSA signature verified (envelope key)", "sealed-hybrid-eddsa-2026");
+    assert_eq!((unpinned.algorithm.as_deref(), unpinned.quantum_safe), (Some("EdDSA"), Some(false)));
+    let listed = unpinned.additional.expect("additional");
+    assert_eq!((listed.len(), listed[0].algorithm.as_str(), listed[0].status.as_str()), (1, HYBRID, "unsupported"));
+    // A hybrid signature that is WRONG is not caught by a runtime that cannot
+    // check it — which is exactly why it must say `unsupported`, not `verified`.
+    let mut broken = envelope(&sig);
+    broken["additional_signatures"][0]["signature"] = json!(flip_bit(additional["signature"].as_str().unwrap()));
+    let result = verify_without_hybrid(&text, &material(&broken.to_string()));
+    assert_eq!(result.additional.expect("additional")[0].status, "unsupported");
+
+    // The build without the feature gives the same answers through the REAL
+    // predicate, with no stand-in anywhere.
+    #[cfg(not(feature = "verify-mldsa"))]
+    {
+        assert!(!is_algorithm_implemented(HYBRID), "a build without `verify-mldsa` has no ML-DSA construction");
+        let result = verify(&text, &pinned(&sig, hybrid_key));
+        assert_result(&result, "unverifiable", "pinned key requires 'ML-DSA-65-Ed25519', which is not implemented in this runtime", "sealed-hybrid-eddsa-2026");
+        assert_eq!(verify(&text, &material(&sig)).additional.expect("additional")[0].status, "unsupported");
+    }
+}
+
+// ── REGISTRY profile: the hybrid, verified for real ("Port 5b") ──────────────
+// `examples/sealed-hybrid` was signed by another codebase and another crypto
+// stack (scripts/seal-hybrid-example.mjs: Node's `node:crypto`, i.e. OpenSSL);
+// here it is verified by `fips204` + `ed25519-dalek`, end to end through
+// `verify_resolved` and the real capability predicate.
+
+/// Splits the hybrid additional signature of the dual-signed example and returns
+/// the envelope with one bit of the chosen byte flipped.
+#[cfg(feature = "verify-mldsa")]
+fn sealed_hybrid_with_hybrid_signature_byte_flipped(sig: &str, byte: usize) -> String {
+    let mut e = envelope(sig);
+    let mut bytes = base64_decode(e["additional_signatures"][0]["signature"].as_str().unwrap());
+    assert_eq!(bytes.len(), 3373);
+    bytes[byte] ^= 0x01;
+    e["additional_signatures"][0]["signature"] = json!(base64_encode(&bytes));
+    e.to_string()
+}
+
+#[cfg(feature = "verify-mldsa")]
+#[test]
+fn dual_signed_example_verifies_both_signatures_and_a_pinned_hybrid_key_is_quantum_safe() {
+    assert!(is_algorithm_implemented(HYBRID), "a build with `verify-mldsa` implements the hybrid row");
+    let (text, sig) = example("sealed-hybrid");
+    let e = envelope(&sig);
+    let hybrid_key = e["additional_signatures"][0]["public_key"].as_str().unwrap();
+    let eddsa_key = e["public_key"].as_str().unwrap();
+
+    // No pin: accepted on its EdDSA top level exactly as before (RFC-0033 R3),
+    // but the hybrid additional signature is now really checked.
+    let unpinned = verify(&text, &material(&sig));
+    assert_result(&unpinned, "verified", "EdDSA signature verified (envelope key)", "sealed-hybrid-eddsa-2026");
+    assert_eq!((unpinned.algorithm.as_deref(), unpinned.quantum_safe), (Some("EdDSA"), Some(false)));
+    let listed = unpinned.additional.expect("additional");
+    assert_eq!((listed.len(), listed[0].key_id.as_str(), listed[0].algorithm.as_str(), listed[0].status.as_str()), (1, "sealed-hybrid-mldsa65-ed25519-2026", HYBRID, "verified"));
+
+    // Pinned hybrid key: the hybrid candidate has standing and determines the result.
+    let pinned_hybrid = verify(&text, &pinned(&sig, hybrid_key));
+    assert_result(&pinned_hybrid, "verified", "ML-DSA-65-Ed25519 signature verified (pinned key)", "sealed-hybrid-mldsa65-ed25519-2026");
+    assert_eq!((pinned_hybrid.algorithm.as_deref(), pinned_hybrid.quantum_safe), (Some(HYBRID), Some(true)));
+
+    // Pinned EdDSA key: standing through the top level; not quantum-safe.
+    let pinned_eddsa = verify(&text, &pinned(&sig, eddsa_key));
+    assert_result(&pinned_eddsa, "verified", "EdDSA signature verified (pinned key)", "sealed-hybrid-eddsa-2026");
+    assert_eq!((pinned_eddsa.algorithm.as_deref(), pinned_eddsa.quantum_safe), (Some("EdDSA"), Some(false)));
+
+    // Another, well-formed hybrid key pinned: no candidate carries it.
+    let (_, other_sig, _) = vector("registry-hybrid-only-verified");
+    let other_hybrid_key = envelope(&other_sig)["public_key"].as_str().unwrap().to_string();
+    assert_ne!(other_hybrid_key, hybrid_key);
+    assert_result(&verify(&text, &pinned(&sig, &other_hybrid_key)), "invalid", "pinned ML-DSA-65-Ed25519 key does not match any signature in the envelope", "sealed-hybrid-eddsa-2026");
+}
+
+/// AND-semantics end to end, on a signature another implementation made: one bit
+/// flipped in ONLY the ML-DSA component, then in ONLY the Ed25519 component, of
+/// the example's hybrid signature. Each makes the WHOLE envelope `invalid` — the
+/// genuine EdDSA top level does not rescue it, and neither does a pinned key.
+#[cfg(feature = "verify-mldsa")]
+#[test]
+fn dual_signed_example_with_one_hybrid_component_flipped_is_invalid() {
+    let (text, sig) = example("sealed-hybrid");
+    let e = envelope(&sig);
+    let hybrid_key = e["additional_signatures"][0]["public_key"].as_str().unwrap();
+    let eddsa_key = e["public_key"].as_str().unwrap();
+    let detail = "ML-DSA-65-Ed25519 signature does not match manifest bytes";
+    // ML-DSA component: bytes [0, 3309). Ed25519 component: bytes [3309, 3373).
+    for byte in [0, 1500, 3308, 3309, 3341, 3372] {
+        let flipped = sealed_hybrid_with_hybrid_signature_byte_flipped(&sig, byte);
+        assert_result(&verify(&text, &material(&flipped)), "invalid", detail, "sealed-hybrid-eddsa-2026");
+        assert_result(&verify(&text, &pinned(&flipped, hybrid_key)), "invalid", detail, "sealed-hybrid-eddsa-2026");
+        assert_result(&verify(&text, &pinned(&flipped, eddsa_key)), "invalid", detail, "sealed-hybrid-eddsa-2026");
+    }
+    // The hybrid KEY altered in either half (and pinned as altered, so standing
+    // is not what fails): the signature no longer verifies under it.
+    for byte in [21 + 100, 21 + 1952 + 5] {
+        let mut altered = envelope(&sig);
+        let mut key = base64_decode(hybrid_key);
+        assert_eq!(key.len(), 2005);
+        key[byte] ^= 0x01;
+        let key = base64_encode(&key);
+        altered["additional_signatures"][0]["public_key"] = json!(key);
+        assert_result(&verify(&text, &material(&altered.to_string())), "invalid", detail, "sealed-hybrid-eddsa-2026");
+        assert_result(&verify(&text, &pinned(&altered.to_string(), &key)), "invalid", detail, "sealed-hybrid-eddsa-2026");
+    }
+    // A hybrid key or signature one byte short is an encoding failure, as for EdDSA.
+    for member in ["signature", "public_key"] {
+        let mut short = envelope(&sig);
+        let value = drop_last_byte(short["additional_signatures"][0][member].as_str().unwrap());
+        short["additional_signatures"][0][member] = json!(value);
+        let result = verify(&text, &material(&short.to_string()));
+        assert_result(&result, "invalid", "ML-DSA-65-Ed25519 key or signature does not have the registered encoding", "sealed-hybrid-eddsa-2026");
+    }
+}
+
+/// The hybrid as the TOP-LEVEL algorithm (the vendored hybrid-only vector):
+/// verified and quantum-safe as frozen, `invalid` once the manifest or either
+/// signature component changes, and never rescued by the trailing-newline
+/// tolerance.
+#[cfg(feature = "verify-mldsa")]
+#[test]
+fn hybrid_only_envelope_is_invalid_when_the_manifest_or_either_component_changes() {
+    let (text, sig, _) = vector("registry-hybrid-only-verified");
+    let detail = "ML-DSA-65-Ed25519 signature does not match manifest bytes";
+    let ok = verify(&text, &material(&sig));
+    assert_result(&ok, "verified", "ML-DSA-65-Ed25519 signature verified (envelope key)", "hybrid-key");
+    assert_eq!((ok.algorithm.as_deref(), ok.quantum_safe, &ok.additional), (Some(HYBRID), Some(true), &None));
+    // The trailing-newline tolerance is a property of how the message is
+    // obtained, so it holds for the hybrid too (design-v1.md §1.4 rule 6, Q4)…
+    assert_eq!(verify(&format!("{}
+
+", text), &material(&sig)).status, "verified");
+    // …and nothing else about the manifest may change.
+    assert_result(&verify(&format!("{} ", text), &material(&sig)), "invalid", detail, "hybrid-key");
+    assert_result(&verify(&text.replacen("project", "Project", 1), &material(&sig)), "invalid", detail, "hybrid-key");
+
+    for byte in [0usize, 2000, 3308, 3309, 3372] {
+        let mut e = envelope(&sig);
+        let mut bytes = base64_decode(e["signature"].as_str().unwrap());
+        bytes[byte] ^= 0x80;
+        e["signature"] = json!(base64_encode(&bytes));
+        assert_result(&verify(&text, &material(&e.to_string())), "invalid", detail, "hybrid-key");
+    }
+    // The lenient forms stay closed for the hybrid: a lower-case algorithm name
+    // is not a registered name (and is not LEGACY's either).
+    let mut lower = envelope(&sig);
+    lower["algorithm"] = json!("ml-dsa-65-ed25519");
+    assert_result(&verify(&text, &material(&lower.to_string())), "unverifiable", "unsupported signature algorithm 'ml-dsa-65-ed25519'", "hybrid-key");
+    // A declared EdDSA key does not apply to a hybrid top level (not its row's
+    // encoding): the envelope's own key decides.
+    let (_, eddsa_sig, _) = vector("registry-dual-eddsa-verified");
+    let eddsa_key = envelope(&eddsa_sig)["public_key"].as_str().unwrap().to_string();
+    assert_result(&verify(&text, &declared(&sig, &eddsa_key)), "verified", "ML-DSA-65-Ed25519 signature verified (envelope key)", "hybrid-key");
+    // The envelope's own hybrid key, declared: used, and reported as such.
+    let own_key = envelope(&sig)["public_key"].as_str().unwrap().to_string();
+    assert_result(&verify(&text, &declared(&sig, &own_key)), "verified", "ML-DSA-65-Ed25519 signature verified (declared key)", "hybrid-key");
 }
 
 /// A pinned key that cannot be loaded never falls back to the envelope's own key
@@ -136,10 +306,16 @@ fn pinned_key_carried_only_by_a_candidate_of_another_algorithm_has_no_standing()
     let detail = "pinned EdDSA key does not match any signature in the envelope";
     // As the vector has it: the additional candidate names an unregistered algorithm.
     assert_result(&verify(&text, &pinned(&sig, &key)), "invalid", detail, "top-key");
-    // The same candidate relabelled as the (registered, unimplemented) hybrid.
+    // The same candidate relabelled as the hybrid, in a runtime that does not
+    // implement it: registered, unchecked, and still no standing.
     let mut relabelled = envelope(&sig);
     relabelled["additional_signatures"][0]["algorithm"] = json!(HYBRID);
-    assert_result(&verify(&text, &pinned(&relabelled.to_string(), &key)), "invalid", detail, "top-key");
+    assert_result(&verify_without_hybrid(&text, &pinned(&relabelled.to_string(), &key)), "invalid", detail, "top-key");
+    // In a runtime that does implement it, the relabelled candidate is checked
+    // first — and an EdDSA-sized key and signature are not the hybrid's
+    // registered encoding. `invalid` either way; only the reason differs.
+    let expected = if is_algorithm_implemented(HYBRID) { "ML-DSA-65-Ed25519 key or signature does not have the registered encoding" } else { detail };
+    assert_result(&verify(&text, &pinned(&relabelled.to_string(), &key)), "invalid", expected, "top-key");
 }
 
 /// A pinned key in no registered encoding is `unverifiable` on the REGISTRY path
@@ -312,10 +488,17 @@ fn signature_block_carries_algorithm_quantum_safe_additional_and_warnings() {
         assert_eq!(block.to_string(), v["expect"].to_string(), "{}", name);
     }
 
+    // The dual-signed example: the hybrid additional signature is `verified`
+    // where this runtime implements the row, `unsupported` where it does not.
     let (text, sig) = example("sealed-hybrid");
+    let block_with = |hybrid_status: &str| {
+        format!(
+            r#"{{"status":"verified","detail":"EdDSA signature verified (envelope key)","keyId":"sealed-hybrid-eddsa-2026","algorithm":"EdDSA","quantumSafe":false,"additional":[{{"keyId":"sealed-hybrid-mldsa65-ed25519-2026","algorithm":"ML-DSA-65-Ed25519","status":"{}"}}]}}"#,
+            hybrid_status
+        )
+    };
     let block = signature_to_value(&verify(&text, &material(&sig)));
-    assert_eq!(
-        block.to_string(),
-        r#"{"status":"verified","detail":"EdDSA signature verified (envelope key)","keyId":"sealed-hybrid-eddsa-2026","algorithm":"EdDSA","quantumSafe":false,"additional":[{"keyId":"sealed-hybrid-mldsa65-ed25519-2026","algorithm":"ML-DSA-65-Ed25519","status":"unsupported"}]}"#
-    );
+    assert_eq!(block.to_string(), block_with(if is_algorithm_implemented(HYBRID) { "verified" } else { "unsupported" }));
+    let block = signature_to_value(&verify_without_hybrid(&text, &material(&sig)));
+    assert_eq!(block.to_string(), block_with("unsupported"));
 }
