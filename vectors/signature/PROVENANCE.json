@@ -1,0 +1,30 @@
+{
+  "$schema_note": "Records where vectors/signature/ came from and proves it has not been hand-edited since (pqc-design/design-v1.md §2, Decision D4). `files[*].sha256` is checked with no network by test/signature-corpus-provenance.test.ts on every `npm test`. `upstream_commit` and whether upstream `main` has moved past it are checked WITH network by scripts/sync-signature-corpus.mjs --check, on a schedule, never in PR CI, so an upstream change surfaces as a notification instead of breaking an unrelated PR (pqc-design/design-v1.md §2 'Controls that make A safe').",
+  "upstream_repo": "https://github.com/Cantara/knowledge-context-protocol.git",
+  "upstream_tag": "v0.34.0",
+  "upstream_commit": "b5d39abdcf7719c9145634c085b9ed5f3dfba514",
+  "recorded": "2026-12-09",
+  "files": {
+    "registry/signature-algorithms.json": {
+      "source": "conformance/registry/signature-algorithms.json",
+      "sha256": "4c785041420099ac2eaa0271973018a4cb8848d3e3cf6a6beb12e4e07986b26c"
+    },
+    "eddsa.json": {
+      "source": "conformance/vectors/signature/eddsa.json",
+      "sha256": "7cebf6bfdee97afd7b20600a3420d8f1f41c308ac6022de875e628e1af2814e4"
+    },
+    "dispatch-synthetic-row.json": {
+      "source": "conformance/vectors/signature/dispatch-synthetic-row.json",
+      "sha256": "7bf06c6f26ffa5225b390766c542f7dfc429b8353ef26ab9a7398239bcf6f6be"
+    },
+    "ml-dsa-65-ed25519.json": {
+      "source": "conformance/vectors/signature/ml-dsa-65-ed25519.json",
+      "sha256": "53924945ad998c3e0a6f438f7eb60ebe88cab3682b3e315058309dd8104b7d61"
+    },
+    "envelope/strict-parsing.json": {
+      "source": "conformance/vectors/envelope/strict-parsing.json",
+      "sha256": "d148087a14faaa4aa7063a2f02d0cbf179f528e0f693816a5a51c4e5c45bfd2e"
+    }
+  },
+  "note": "kcp-agent's Port 1 (this vendoring) wires only the EdDSA row (registry/signature-algorithms.json's first entry) into its own dispatch (src/signature-registry.ts). The ML-DSA-65-Ed25519 row and ml-dsa-65-ed25519.json are vendored now, for later ports' convenience, but are not read by any kcp-agent code in this PR. See pqc-design/design-v1.md §1.6 PR 'Port 1' / §2 Decision D4."
+}

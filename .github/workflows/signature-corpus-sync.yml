@@ -1,0 +1,19 @@
+name: Signature corpus sync check
+
+# Scheduled only — never on push/pull_request (.claude/pqc-design/design-v1.md
+# §2 Decision D4: "It runs in a scheduled workflow, not in PR CI, so upstream
+# changes surface as a notification and never break an unrelated PR").
+on:
+  schedule:
+    - cron: "0 6 * * 1" # weekly, Monday 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/sync-signature-corpus.mjs --check

@@ -22,12 +22,24 @@
 // lookups (pinned key, else declared key, else envelope-embedded key) so the
 // I/O footprint — not just the final status — is unchanged: a declared key is
 // never fetched when a key is pinned, exactly as before.
+//
+// Port 1 (pqc-design/design-v1.md §1.6) introduces the registry/dispatch
+// CONCEPT: the one cryptographic call below is rerouted through
+// `./signature-registry.js`'s `EdDSA` row and `ed25519-pure` construction
+// instead of calling `webcrypto.subtle.verify("Ed25519", ...)` inline. This is
+// a pure refactor — every case in vectors/verify/ still produces the exact
+// same `SignatureResult`, proved by `git diff vectors/verify` being empty.
+// LEGACY's lenient key decoding (raw 32-byte keys, PEM, hex...) is untouched:
+// the registry's strict `public_key_len`/`signature_len` gate belongs to
+// `verifyCandidate`'s candidate-level dispatch (Port 2+'s REGISTRY profile),
+// not to this already-imported-key call site.
 
 import { readFileSync } from "node:fs";
 import { dirname, join, isAbsolute } from "node:path";
 import { webcrypto } from "node:crypto";
 import { guardedFetchText, type FetchGuard } from "./fetch.js";
 import type { Signing } from "./model.js";
+import { REGISTRY, CONSTRUCTIONS, isRowImplemented, type AlgorithmImplemented } from "./signature-registry.js";
 
 export type SignatureStatus = "verified" | "invalid" | "unverifiable" | "unsigned";
 
@@ -75,13 +87,14 @@ export interface ResolvedMaterial {
 
 /**
  * Whether an algorithm name is implemented (self-test passed) in this
- * runtime. No signature registry exists yet (Port 1+ in pqc-design/design-v1.md):
- * EdDSA is always implemented, so production code need not pass this. It is
- * threaded through now so a later port can supply a real predicate without
- * changing this function's shape again (§1.1: "There is no way to pass a
- * table with an extra row into production code paths").
+ * runtime. Re-exported from ./signature-registry.js, which now owns the
+ * registry and dispatch concept (Port 1, pqc-design/design-v1.md §1.6).
+ * EdDSA needs no self-test, so production code need not pass this; it is
+ * threaded through so a later port's row (the hybrid) can supply a real
+ * predicate without changing this function's shape again (§1.1: "There is
+ * no way to pass a table with an extra row into production code paths").
  */
-export type AlgorithmImplemented = (algorithm: string) => boolean;
+export type { AlgorithmImplemented };
 
 /** Resolve a possibly-relative location against the manifest's source. */
 export function resolveLocation(base: string | undefined, loc: string): string {
@@ -154,8 +167,6 @@ export async function verifyResolved(
   material: ResolvedMaterial,
   implemented: AlgorithmImplemented = () => true
 ): Promise<SignatureResult> {
-  void implemented; // unused until a second algorithm row exists (pqc-design/design-v1.md Port 1+)
-
   if (isLoadError(material.rawSignature)) {
     return { status: "unverifiable", detail: `cannot load signature: ${material.rawSignature.error}` };
   }
@@ -218,13 +229,22 @@ export async function verifyResolved(
     return { status: "unverifiable", detail: `cannot import public key: ${e instanceof Error ? e.message : String(e)}`, keyId };
   }
 
+  // The registry's EdDSA row and `ed25519-pure` construction (Port 1): the
+  // single Ed25519 call site. `isRowImplemented` never actually consults
+  // `implemented` for EdDSA (it needs no self-test), so this is unconditional
+  // in practice — kept this way so a later port's row can be gated for real
+  // without this call site changing shape again.
+  const eddsaRow = REGISTRY.find((r) => r.name === "EdDSA")!;
+  const construction = CONSTRUCTIONS[eddsaRow.construction];
   const enc = new TextEncoder();
   // Verify the exact bytes; retry with a single trailing newline normalized,
   // which survives editor/git end-of-file differences without weakening the check.
   const candidates = [text, text.replace(/\n*$/, "\n")];
-  for (const candidate of candidates) {
-    if (await webcrypto.subtle.verify("Ed25519", key, sigBytes, enc.encode(candidate))) {
-      return { status: "verified", detail: `ed25519 signature verified (${via})`, keyId };
+  if (isRowImplemented(eddsaRow, implemented)) {
+    for (const candidate of candidates) {
+      if (await construction(key, sigBytes, enc.encode(candidate))) {
+        return { status: "verified", detail: `ed25519 signature verified (${via})`, keyId };
+      }
     }
   }
   return { status: "invalid", detail: "ed25519 signature does not match manifest bytes", keyId };
