@@ -433,36 +433,49 @@ const LEGACY_ALGORITHM_PATTERN = /^(ed25519|eddsa)$/i;
  * REGISTRY-reachable behaviour — it only keeps a LEGACY placeholder that was
  * never written to satisfy strict parsing out of strict parsing.
  *
- * KNOWN, SCOPED LIMITATION (not fixed in this PR — flagged for Port 3+,
- * parallel to the BOM-reachability gap noted in test/signature-envelope.test.ts):
- * the second line above (`algorithm absent or /^(ed25519|eddsa)$/i -> LEGACY`)
- * matches the one and only registered name, `EdDSA`, case-insensitively — not
- * just the pre-RFC-0032 lowercase spellings it was written for. So an
- * ordinary, single-signature envelope with `algorithm: "EdDSA"` (today's
- * exact, common shape — every file `kcp sign` produces) and no
- * `additional_signatures` is routed to LEGACY and never reaches
- * `parseEnvelopeStrict` at all: none of RFC-0032 §3.3's new strictness rules
- * (duplicate member, absent/empty key_id, non-canonical base64, oversize,
- * BOM, ...) are enforced for it, and a malformed envelope of exactly this
- * shape is silently accepted and verified rather than rejected.
+ * GRACE PERIOD (design-v1.md "grace period" decision, 2026-12-09 — this
+ * paragraph replaces the "known gap, unresolved" framing this comment used
+ * to carry in Port 2): the second line above (`algorithm absent or
+ * /^(ed25519|eddsa)$/i -> LEGACY`) matches the one and only registered name,
+ * `EdDSA`, case-insensitively — not just the pre-RFC-0032 lowercase
+ * spellings it was written for. So an ordinary, single-signature envelope
+ * with `algorithm: "EdDSA"` (today's exact, common shape — every file
+ * `kcp sign` produces) and no `additional_signatures` is still routed to
+ * LEGACY by THIS function, and `parseEnvelopeStrict` still never runs as
+ * part of classification or of LEGACY's own status/detail logic: that part
+ * of Port 2's design is unchanged, and remains the reason none of the
+ * frozen `vectors/verify/*.json` vectors' `status`/`detail` move.
  *
- * This is deliberate, not an oversight: routing registered-name envelopes
- * through strict parsing unconditionally (dropping the pattern check, or
- * running strict-shape detection ahead of it) was tried and reverted, because
- * more than a dozen pre-existing, frozen `vectors/verify/*.json` vectors
- * (e.g. `envelope-algorithm-case-insensitive-eddsa`, `pem-wrapped-key`,
+ * What the grace period adds (src/verify.ts's `verifyLegacyProfile`, not
+ * this function): every envelope LEGACY accepts this way is now ALSO run
+ * through RFC-0032 §3.3's strict rules, via `gracePeriodWarningsFor` below
+ * — which calls `parseEnvelopeStrict`, the same strict parser REGISTRY uses,
+ * never a second copy of its rules. A violation never changes the result
+ * while `gracePeriodActive()` is true (today, unconditionally): a
+ * cryptographically-valid envelope still reports `verified` with the exact
+ * `detail` string it always has. Instead, the violated rule is surfaced as
+ * an additive `SignatureResult.warnings` entry (src/verify.ts), naming the
+ * rule and `GRACE_PERIOD_ENDS_IN_VERSION` below. A genuinely malformed
+ * envelope (unparseable, or whose cryptographic signature is simply wrong)
+ * is untouched by any of this and still reports `invalid`/`unverifiable`
+ * exactly as before — the grace period only softens the *new* strict-parsing
+ * rules this series introduces, never real malformed- or crypto-failure
+ * detection.
+ *
+ * Why not just enforce §3.3 outright instead of a grace period: more than a
+ * dozen pre-existing, frozen `vectors/verify/*.json` vectors (e.g.
+ * `envelope-algorithm-case-insensitive-eddsa`, `pem-wrapped-key`,
  * `raw-32-byte-key-base64`, `trailing-newline-tolerated`, ...) declare
  * `algorithm: "EdDSA"`/`"eddsa"` with NO `key_id` member at all and expect
- * LEGACY's lenient, pre-RFC-0032 `verified` result unchanged — exactly the
- * shape RFC-0032 §3.3 rule 6 would now reject as malformed. Enforcing §3.3
- * for ordinary EdDSA envelopes in this port would silently change those
- * vectors' results, which is a worse, undisclosed regression than the gap
- * itself and contradicts this PR's own "LEGACY is untouched" invariant.
- * Closing this gap for real needs a decision Port 2 cannot make unilaterally
- * (e.g. requiring `key_id` from here on and accepting that those vectors'
- * expectations change, or some other scoped relaxation) — left to whoever
- * scopes Port 3+, per the design doc's own change-control rule (§6.1:
- * "Detail strings are contract").
+ * LEGACY's lenient, pre-RFC-0032 `verified` result — exactly the shape
+ * RFC-0032 §3.3 rule 6 would reject as malformed. Flipping those straight to
+ * `invalid` would silently break every manifest signed before this change
+ * shipped, with zero warning. The grace period evaluates the real rule kcp-
+ * agent will someday enforce, lets a caller that reads `warnings` fix its
+ * signing pipeline ahead of time, and changes no `status`/`detail` until a
+ * maintainer sets a real target version and ships the enforcing change —
+ * per the design doc's own change-control rule (§6.1: "Detail strings are
+ * contract").
  */
 export function classifyProfile(rawSignatureText: string): EnvelopeProfile {
   let value: unknown;
@@ -483,6 +496,72 @@ export function classifyProfile(rawSignatureText: string): EnvelopeProfile {
   if (typeof alg === "string" && LEGACY_ALGORITHM_PATTERN.test(alg)) return "LEGACY";
   if (typeof alg === "string" && findRow(REGISTRY, alg)) return "REGISTRY";
   return "LEGACY";
+}
+
+// ── RFC-0032 §3.3 grace period (design-v1.md "grace period" decision,
+//    2026-12-09) ─────────────────────────────────────────────────────────
+//
+// See classifyProfile's doc comment above for what problem this solves and
+// why it is a grace period rather than outright enforcement.
+
+/**
+ * The kcp-agent version at which the grace period ends and a strict-rule
+ * violation on an ordinary EdDSA envelope starts reporting `invalid`
+ * instead of `verified` with a warning.
+ *
+ * TODO(release planning): set this to the actual version this grace period
+ * ends in. No version has been decided yet — this is a placeholder marking
+ * that a decision is pending, not a committed target. Whoever sets a real
+ * value here should also make `gracePeriodActive` below compare it against
+ * the running version instead of returning `true` unconditionally.
+ */
+export const GRACE_PERIOD_ENDS_IN_VERSION = "a future kcp-agent version (target not yet decided)";
+
+/**
+ * The grace-period gate: `true` for as long as the grace period is active.
+ * `GRACE_PERIOD_ENDS_IN_VERSION` is a placeholder, not a real version, so
+ * there is no real version to compare the running build against yet — this
+ * stays unconditionally `true` until a maintainer sets a real target and
+ * updates this function to do that comparison for real. Kept as its own
+ * function (rather than inlining `true` at each call site) so that future
+ * change is one-line and easy to find.
+ */
+export function gracePeriodActive(): boolean {
+  return true;
+}
+
+/**
+ * Evaluate RFC-0032 §3.3/§6.2 strict parsing against an envelope that
+ * `classifyProfile` still routes to LEGACY, for the grace-period warning
+ * only — never for classification or for LEGACY's own status/detail, both
+ * of which stay exactly as they were before this function existed.
+ *
+ * Returns `undefined` when there is nothing to warn about: the text is not
+ * a JSON object at all (a raw signature file — RFC-0032's envelope rules
+ * have no envelope to apply to), the envelope is strict-clean, or the grace
+ * period's gate (`gracePeriodActive`) is off. Otherwise returns exactly one
+ * warning string, naming the first rule `parseEnvelopeStrict` finds
+ * violated (it stops at the first violation, so does this) and
+ * `GRACE_PERIOD_ENDS_IN_VERSION`.
+ *
+ * Callers (src/verify.ts's `verifyLegacyProfile`) decide whether this ever
+ * reaches the result at all — today only when the envelope's cryptographic
+ * signature verifies, i.e. attached only to a `verified` result.
+ */
+export function gracePeriodWarningsFor(rawSignatureText: string): string[] | undefined {
+  if (!gracePeriodActive()) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(rawSignatureText);
+  } catch {
+    return undefined; // not JSON at all -> a raw signature file, no envelope to evaluate
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const result = parseEnvelopeStrict(new TextEncoder().encode(rawSignatureText));
+  if (result.ok) return undefined;
+  return [`${result.reason} — will be rejected as malformed starting ${GRACE_PERIOD_ENDS_IN_VERSION}`];
 }
 
 export type { SignatureAlgorithmRow };
