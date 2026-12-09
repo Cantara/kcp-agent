@@ -69,6 +69,18 @@ jobs:
         with:
           path: docs
 
+      # actions/deploy-pages queries GitHub's artifact-metadata API right after
+      # upload-pages-artifact finishes. That API is occasionally still indexing
+      # the artifact at that point (seen 2026-12-09: upload finalizes, then the
+      # very next query finds 0, sometimes 2 after a naive full-job rerun
+      # re-uploads). A short wait gives it time to catch up; deploy-pages itself
+      # has no retry option, and rerunning this whole job re-uploads, which is
+      # how "2 artifacts found" happens. Do not "fix" a failure here by rerunning
+      # the job with --failed -- trigger a fresh run instead if this ever isn't
+      # enough.
+      - name: Wait for artifact metadata to propagate
+        run: sleep 20
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
