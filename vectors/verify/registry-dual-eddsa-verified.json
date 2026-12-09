@@ -1,0 +1,26 @@
+{
+  "name": "registry-dual-eddsa-verified",
+  "description": "REGISTRY profile: a top-level EdDSA signature plus a genuinely different, independently-verified additional EdDSA signature — both verify, overall status is verified, and the additional candidate is reported",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"key_id\":\"top-key\",\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\",\"additional_signatures\":[{\"key_id\":\"additional-key\",\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEA2SmKW6Ap4apDiV/Mob8QJPzkN1zL8eJuOL+7ZREzIXQ=\",\"signature\":\"TMzwJ493W2nRpmOK7iqdP4wRYbUJBqG2QGwY/sC8kl1e8yDT2EuMhN79y8L+8x+d+zMSoAb/6SD668eOmFcOAw==\"}]}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": null
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "EdDSA signature verified (envelope key)",
+    "keyId": "top-key",
+    "algorithm": "EdDSA",
+    "quantumSafe": false,
+    "additional": [
+      {
+        "keyId": "additional-key",
+        "algorithm": "EdDSA",
+        "status": "verified"
+      }
+    ]
+  }
+}

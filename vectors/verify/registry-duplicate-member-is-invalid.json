@@ -1,0 +1,16 @@
+{
+  "name": "registry-duplicate-member-is-invalid",
+  "description": "REGISTRY profile strict parsing: a repeated top-level member name (here: algorithm, twice) is malformed per RFC-0032 §3.3 rule 5, even though every JSON.parse in this codebase would silently take the last occurrence",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"key_id\":\"top-key\",\"algorithm\":\"EdDSA\",\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\",\"additional_signatures\":[]}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": null
+  },
+  "expect": {
+    "status": "invalid",
+    "detail": "malformed signature envelope: RFC-0032 §3.3 rule 5: a member name appears twice"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "registry-pinned-key-verified",
+  "description": "REGISTRY profile, Decision D3: a pinned key matching the top-level candidate's own algorithm and key bytes grants standing — verified '(pinned key)', same shape as LEGACY's own pinned-key case",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"key_id\":\"top-key\",\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\",\"additional_signatures\":[]}",
+    "declaredKey": null,
+    "pinnedKey": "MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=",
+    "manifestKeyId": null,
+    "schemeHint": null
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "EdDSA signature verified (pinned key)",
+    "keyId": "top-key",
+    "algorithm": "EdDSA",
+    "quantumSafe": false
+  }
+}
