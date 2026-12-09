@@ -432,6 +432,37 @@ const LEGACY_ALGORITHM_PATTERN = /^(ed25519|eddsa)$/i;
  * exact string" for this case), so this refinement changes no
  * REGISTRY-reachable behaviour — it only keeps a LEGACY placeholder that was
  * never written to satisfy strict parsing out of strict parsing.
+ *
+ * KNOWN, SCOPED LIMITATION (not fixed in this PR — flagged for Port 3+,
+ * parallel to the BOM-reachability gap noted in test/signature-envelope.test.ts):
+ * the second line above (`algorithm absent or /^(ed25519|eddsa)$/i -> LEGACY`)
+ * matches the one and only registered name, `EdDSA`, case-insensitively — not
+ * just the pre-RFC-0032 lowercase spellings it was written for. So an
+ * ordinary, single-signature envelope with `algorithm: "EdDSA"` (today's
+ * exact, common shape — every file `kcp sign` produces) and no
+ * `additional_signatures` is routed to LEGACY and never reaches
+ * `parseEnvelopeStrict` at all: none of RFC-0032 §3.3's new strictness rules
+ * (duplicate member, absent/empty key_id, non-canonical base64, oversize,
+ * BOM, ...) are enforced for it, and a malformed envelope of exactly this
+ * shape is silently accepted and verified rather than rejected.
+ *
+ * This is deliberate, not an oversight: routing registered-name envelopes
+ * through strict parsing unconditionally (dropping the pattern check, or
+ * running strict-shape detection ahead of it) was tried and reverted, because
+ * more than a dozen pre-existing, frozen `vectors/verify/*.json` vectors
+ * (e.g. `envelope-algorithm-case-insensitive-eddsa`, `pem-wrapped-key`,
+ * `raw-32-byte-key-base64`, `trailing-newline-tolerated`, ...) declare
+ * `algorithm: "EdDSA"`/`"eddsa"` with NO `key_id` member at all and expect
+ * LEGACY's lenient, pre-RFC-0032 `verified` result unchanged — exactly the
+ * shape RFC-0032 §3.3 rule 6 would now reject as malformed. Enforcing §3.3
+ * for ordinary EdDSA envelopes in this port would silently change those
+ * vectors' results, which is a worse, undisclosed regression than the gap
+ * itself and contradicts this PR's own "LEGACY is untouched" invariant.
+ * Closing this gap for real needs a decision Port 2 cannot make unilaterally
+ * (e.g. requiring `key_id` from here on and accepting that those vectors'
+ * expectations change, or some other scoped relaxation) — left to whoever
+ * scopes Port 3+, per the design doc's own change-control rule (§6.1:
+ * "Detail strings are contract").
  */
 export function classifyProfile(rawSignatureText: string): EnvelopeProfile {
   let value: unknown;

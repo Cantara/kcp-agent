@@ -182,13 +182,24 @@ async function importPublicKey(material: string): Promise<webcrypto.CryptoKey> {
   return await webcrypto.subtle.importKey(format, bytes, { name: "Ed25519" }, false, ["verify"]);
 }
 
+/** The telltale sizes (bytes) of inline key/signature material: the legacy
+ *  32-byte raw (non-SPKI) ed25519 key carve-out, plus every registered row's
+ *  `public_key_len`/`signature_len` (design-v1.md §1.4: "`looksInline` ...
+ *  gains the registered sizes from the table"). Derived from `REGISTRY`
+ *  itself rather than hardcoded, so a later port's row (e.g. the hybrid's
+ *  2005/3373-byte material) is picked up automatically instead of needing a
+ *  hand-edit here. */
+const INLINE_MATERIAL_SIZES: ReadonlySet<number> = new Set<number>([
+  32, // legacy carve-out: a bare ed25519 key with no SPKI wrapper
+  ...REGISTRY.flatMap((row) => [row.public_key_len, row.signature_len]),
+]);
+
 /** Is this value inline key/signature material rather than a URL/path? */
 function looksInline(value: string): boolean {
   if (/^https?:\/\//.test(value)) return false;
   if (value.includes("-----BEGIN")) return true;
-  // Raw ed25519 material has a telltale size: 32 (raw key), 44 (SPKI DER), or 64 (signature) bytes.
   const bytes = decodeBytes(value);
-  return !!bytes && [32, 44, 64].includes(bytes.length);
+  return !!bytes && INLINE_MATERIAL_SIZES.has(bytes.length);
 }
 
 /** Load a key/signature location's text: inline material as-is, otherwise
@@ -360,6 +371,18 @@ async function verifyRegistryProfile(
   material: ResolvedMaterial,
   implemented: AlgorithmImplemented
 ): Promise<SignatureResult> {
+  // KNOWN, SCOPED LIMITATION (not fixed here, parallel to the BOM gap this
+  // module's doc already discloses): `rawSig` is already a decoded JS
+  // string by the time it reaches here (the resolve layer/`fetchText` always
+  // hands back `string | LoadError`, never raw bytes), so `registryEnc`
+  // re-encoding it with `TextEncoder` always produces guaranteed-valid UTF-8.
+  // `parseEnvelopeStrict`'s "not valid UTF-8" rule (RFC-0032 §3.3 rule 2) is
+  // therefore unreachable through this integration path — a truly
+  // invalid-UTF-8 signature file was already lossily decoded upstream and
+  // typically fails some other rule here instead, so the net result still
+  // rejects, just attributed to the wrong rule. Fails safe in practice; only
+  // `test/signature-envelope.test.ts` (which feeds raw bytes straight to
+  // `parseEnvelopeStrict`, bypassing this function) actually exercises rule 2.
   const parsed = parseEnvelopeStrict(registryEnc(rawSig));
   if (!parsed.ok) {
     return { status: "invalid", detail: `malformed signature envelope: ${parsed.reason}`, keyId: material.manifestKeyId };
@@ -471,7 +494,7 @@ async function verifyRegistryProfile(
     if (!pinnedBytes || !pinnedRow) {
       return { status: "unverifiable", detail: "cannot import public key: unrecognized public key encoding", keyId };
     }
-    const sameAlgorithm: Array<{ algorithm: string; public_key: string }> = [
+    const sameAlgorithm: Array<{ key_id: string; algorithm: string; public_key: string }> = [
       envelope,
       ...envelope.additional_signatures,
     ].filter((c) => c.algorithm === pinnedRow.name);
@@ -493,13 +516,18 @@ async function verifyRegistryProfile(
         keyId,
       };
     }
-    // Every implemented candidate already verified above (any failure
-    // returned already), so the standing candidate is verified by
+    // design-v1.md §1.4 rule 5: the determining candidate — the first
+    // verified candidate with standing (`withStanding` preserves envelope
+    // order: top level, then additional_signatures in order) — decides both
+    // `algorithm` and `keyId`, not necessarily the top-level envelope's own
+    // key_id. Every implemented candidate already verified above (any
+    // failure returned already), so the standing candidate is verified by
     // construction.
+    const determining = withStanding[0];
     return {
       status: "verified",
       detail: `${pinnedRow.name} signature verified (pinned key)`,
-      keyId,
+      keyId: determining.key_id,
       algorithm: pinnedRow.name,
       quantumSafe: pinnedRow.quantum_safe,
       ...(additionalField ? { additional: additionalField } : {}),
@@ -540,7 +568,14 @@ export async function verifyManifestText(
       keyId: signing.key_id,
     };
   }
-  if (signing.scheme && !/^(ed25519|eddsa)$/i.test(signing.scheme)) {
+  // design-v1.md §1.4: "The gate accepts the legacy regex or an exact
+  // registered name" — today REGISTRY has only `EdDSA`, which already
+  // matches the legacy regex, so the `findRow` half is currently inert; it
+  // starts mattering the moment a later port registers a name that doesn't
+  // match the ed25519/eddsa spelling (e.g. a hybrid row), so a manifest
+  // naming that row as `signing.scheme` isn't rejected here before REGISTRY
+  // ever sees it.
+  if (signing.scheme && !/^(ed25519|eddsa)$/i.test(signing.scheme) && !findRow(REGISTRY, signing.scheme)) {
     return { status: "unverifiable", detail: `unsupported signing scheme '${signing.scheme}'`, keyId: signing.key_id };
   }
   const fetchText = options.fetchText ?? makeDefaultFetchText(options.fetchGuard ?? {});
