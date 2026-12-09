@@ -51,15 +51,36 @@ fn count(c: &Count) -> Value {
 
 /// The `signature` block the CLI attaches to a plan (mirrors `SignatureResult`
 /// from the TS `verifyManifestText`, default-verify path). See `verify.rs`.
+///
+/// Members appear in the order the reference builds them, so the JSON is
+/// byte-identical: `status`, `detail`, `keyId?`, then either the REGISTRY
+/// profile's `algorithm`/`quantumSafe`/`additional?` or the LEGACY profile's
+/// grace-period `warnings?` (design-v1.md §1.5) — each omitted when absent, as
+/// `JSON.stringify` omits an `undefined` member.
 fn signature_block(s: &SignatureResult) -> Value {
     let mut p = vec![("status", Value::from(s.status.clone())), ("detail", Value::from(s.detail.clone()))];
     if let Some(kid) = &s.key_id {
         p.push(("keyId", Value::from(kid.clone())));
     }
+    if let Some(algorithm) = &s.algorithm {
+        p.push(("algorithm", Value::from(algorithm.clone())));
+    }
+    if let Some(quantum_safe) = s.quantum_safe {
+        p.push(("quantumSafe", Value::from(quantum_safe)));
+    }
+    if let Some(additional) = &s.additional {
+        let entries = additional.iter().map(|a| {
+            obj(vec![("keyId", Value::from(a.key_id.clone())), ("algorithm", Value::from(a.algorithm.clone())), ("status", Value::from(a.status.clone()))])
+        });
+        p.push(("additional", Value::Array(entries.collect())));
+    }
+    if let Some(warnings) = &s.warnings {
+        p.push(("warnings", Value::from(warnings.clone())));
+    }
     obj(p)
 }
 
-/// Serialize a `SignatureResult` as `{ status, detail, keyId? }` (for a plan tree
+/// Serialize a `SignatureResult` as `{ status, detail, keyId?, … }` (for a plan tree
 /// node's top-level `signature` field).
 pub fn signature_to_value(s: &SignatureResult) -> Value {
     signature_block(s)

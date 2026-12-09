@@ -31,6 +31,9 @@ pub mod planner;
 pub mod replay;
 #[cfg(feature = "network")]
 pub mod session;
+#[cfg(feature = "verify-ed25519")]
+pub mod signature_envelope;
+pub mod signature_registry;
 #[cfg(feature = "network")]
 pub mod synthesize;
 pub mod trace;
@@ -64,7 +67,9 @@ pub use plan_io::plan_from_artifact;
 pub use planner::{evaluate_routing, plan, score_unit, terms, AgentPlan, PlanOptions, RoutingEvaluation, ScoreResult};
 pub use trace::{trace, trace_outcome, DecisionTrace, GateName, TraceOutcome, GATE_ORDER};
 pub use validate::{validate_location, validate_manifest, Finding, ValidationReport};
-pub use verify::{verify_manifest_text, verify_manifest_text_trusted, SignatureResult};
+pub use verify::{verify_manifest_text, verify_manifest_text_trusted, AdditionalSignatureStatus, SignatureResult};
+#[cfg(feature = "verify-ed25519")]
+pub use verify::{verify_resolved, Loaded, ResolvedMaterial};
 #[cfg(feature = "network")]
 pub use verify::{verify_manifest_text_net, VerifyOptions};
 pub use vectors::{outcome_of, run_vector, ConformanceVector, VectorOutcome};
