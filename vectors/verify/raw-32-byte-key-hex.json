@@ -1,0 +1,16 @@
+{
+  "name": "raw-32-byte-key-hex",
+  "description": "a raw 32-byte ed25519 public key in hex is recognized and imported",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"EdDSA\",\"public_key\":\"699726eafa3dd7017b538fac01d4bed6e42ed15c73fd957646e24e14e6bfe9ed\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (envelope key)"
+  }
+}

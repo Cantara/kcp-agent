@@ -1,0 +1,17 @@
+{
+  "name": "raw-signature-file-with-declared-key",
+  "description": "a raw base64 signature file (not a JSON envelope) verifies against a separately declared key",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "TMzwJ493W2nRpmOK7iqdP4wRYbUJBqG2QGwY/sC8kl1e8yDT2EuMhN79y8L+8x+d+zMSoAb/6SD668eOmFcOAw==",
+    "declaredKey": "MCowBQYDK2VwAyEA2SmKW6Ap4apDiV/Mob8QJPzkN1zL8eJuOL+7ZREzIXQ=",
+    "pinnedKey": null,
+    "manifestKeyId": "raw-sig-key",
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (declared key)",
+    "keyId": "raw-sig-key"
+  }
+}

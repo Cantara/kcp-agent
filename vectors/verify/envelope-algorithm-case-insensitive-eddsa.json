@@ -1,0 +1,16 @@
+{
+  "name": "envelope-algorithm-case-insensitive-eddsa",
+  "description": "a lower-case 'eddsa' algorithm name in the envelope is accepted, same as 'EdDSA'",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"eddsa\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (envelope key)"
+  }
+}

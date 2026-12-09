@@ -1,0 +1,18 @@
+{
+  "name": "declared-key-load-error-no-embedded-key-is-unverifiable",
+  "description": "when the declared key can't be loaded and there is no embedded key to fall back to (raw signature file), verification is unverifiable",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==",
+    "declaredKey": {
+      "error": "ENOENT: no such file or directory"
+    },
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "unverifiable",
+    "detail": "cannot load public key: ENOENT: no such file or directory"
+  }
+}

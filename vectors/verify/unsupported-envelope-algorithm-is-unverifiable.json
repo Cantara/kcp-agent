@@ -1,0 +1,17 @@
+{
+  "name": "unsupported-envelope-algorithm-is-unverifiable",
+  "description": "an envelope naming an algorithm other than ed25519/EdDSA is unverifiable, not invalid — unknown, not wrong",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"key_id\":\"rsa-key\",\"algorithm\":\"rsa-4096\",\"public_key\":\"irrelevant\",\"signature\":\"irrelevant\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": "manifest-key",
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "unverifiable",
+    "detail": "unsupported signature algorithm 'rsa-4096'",
+    "keyId": "rsa-key"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "signature-undecodable-is-invalid",
+  "description": "signature material that doesn't decode as base64, hex, or PEM at all is invalid, same detail as a wrong byte length",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"!!!not-decodable!!!\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "invalid",
+    "detail": "signature is not 64 ed25519 signature bytes"
+  }
+}

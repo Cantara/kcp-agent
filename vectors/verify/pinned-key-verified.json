@@ -1,0 +1,16 @@
+{
+  "name": "pinned-key-verified",
+  "description": "a pinned key with no declared key, and no embedded key in the envelope, verifies via the pinned key",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "C3OUy3JNO+xvSgdIUU2ml4DRiLxnCgB730MjHHJKjoUns18GGm7rTWZFRfiXf1PGnyO2ThEz7nm2GI217MsFDA==",
+    "declaredKey": null,
+    "pinnedKey": "MCowBQYDK2VwAyEAQuxa6wqPvKZKofmy//xOQojQwH0hrt4IwdWiefARhWo=",
+    "manifestKeyId": null,
+    "schemeHint": null
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (pinned key)"
+  }
+}
