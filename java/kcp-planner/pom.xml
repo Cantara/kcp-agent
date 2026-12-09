@@ -39,6 +39,33 @@
       <version>${snakeyaml-engine.version}</version>
     </dependency>
 
+    <!-- Port 4b (RFC-0033 §4, §12.3; pqc-design/design-v1.md §3.2 Q6, decided
+         here: OPTIONAL). kcp-planner is a library on Maven Central (also
+         pulled in by the Spring Boot starter and every other consumer) whose
+         only runtime dependency before this port was snakeyaml-engine;
+         bcprov-jdk18on adds 7-10 MB, so it is NOT forced on every consumer.
+         <optional>true</optional> means Maven still puts it on THIS module's
+         own compile/test classpath (so Rfc10073MlDsaEd25519Construction
+         compiles and its tests run with Bouncy Castle present), but it does
+         NOT propagate transitively to a project that merely depends on
+         kcp-planner — exactly mirroring kcp-planner-spring-boot-starter's own
+         existing "actuator is optional" pattern just below in that module's
+         pom. A consumer that wants the ML-DSA-65-Ed25519 row must add
+         bcprov-jdk18on itself; one that does not gets EdDSA-only
+         verification and ML-DSA-65-Ed25519 correctly, safely reported as "not
+         implemented in this runtime" (never a ClassNotFoundError) — proved by
+         BouncyCastleAbsentConstructionTest, which runs with this artifact
+         excluded from its own test classpath (see the surefire executions
+         below). Only org.bouncycastle.crypto.* (the lightweight API) is used
+         on the verification path (Rfc10073MlDsaEd25519Construction); no
+         java.security.Security provider is registered in production code. -->
+    <dependency>
+      <groupId>org.bouncycastle</groupId>
+      <artifactId>bcprov-jdk18on</artifactId>
+      <version>${bcprov-jdk18on.version}</version>
+      <optional>true</optional>
+    </dependency>
+
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
@@ -62,6 +89,50 @@
             </manifest>
           </archive>
         </configuration>
+      </plugin>
+      <!-- Port 4b, Q6 (pqc-design/design-v1.md §3.2): bcprov-jdk18on is an
+           optional dependency, so the "BC absent" fail-closed path must
+           actually be RUN, not just asserted by reading the code. Two
+           executions: the ordinary suite runs with Bouncy Castle PRESENT
+           (default-test, excluding BouncyCastleAbsentConstructionTest so it
+           is not redundantly run twice with two different meanings of
+           "present"), and a second execution runs ONLY
+           BouncyCastleAbsentConstructionTest with bcprov-jdk18on removed
+           from that execution's own test classpath
+           (classpathDependencyExcludes) — confirming
+           SignatureRegistry.isAlgorithmImplemented("ML-DSA-65-Ed25519")
+           correctly returns false (never a ClassNotFoundError/
+           NoClassDefFoundError escaping to the caller) when the jar is
+           genuinely not there, exactly as a consumer who did not add the
+           optional dependency would see. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>default-test</id>
+            <configuration>
+              <excludes>
+                <exclude>**/BouncyCastleAbsentConstructionTest.java</exclude>
+              </excludes>
+            </configuration>
+          </execution>
+          <execution>
+            <id>test-without-bouncycastle</id>
+            <phase>test</phase>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <classpathDependencyExcludes>
+                <classpathDependencyExclude>org.bouncycastle:bcprov-jdk18on</classpathDependencyExclude>
+              </classpathDependencyExcludes>
+              <includes>
+                <include>**/BouncyCastleAbsentConstructionTest.java</include>
+              </includes>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
     </plugins>
   </build>
