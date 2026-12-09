@@ -36,6 +36,20 @@ impl SignatureResult {
 /// Verify manifest `text` against its signing block. `source` (the path the
 /// manifest was loaded from) anchors relative signature/key locations.
 pub fn verify_manifest_text(text: &str, signing: Option<&Signing>, source: Option<&str>) -> SignatureResult {
+    verify_manifest_text_trusted(text, signing, source, None)
+}
+
+/// Same as [`verify_manifest_text`], but honors an optional pinned `trusted_key`
+/// (a local path or inline material — this is the offline module, so a URL
+/// trusted key is reported `unverifiable`, never fail-open, same as any other
+/// remote location here). When given, the pinned key is the ONLY key used to
+/// check the signature — it overrides the manifest's declared key and the
+/// signature envelope's embedded key, mirroring the precedence in
+/// `verify_manifest_text_net`'s pinned-key handling (minus the network fetch).
+/// A signature that fails to verify against the pinned key comes back
+/// `invalid`, not `verified` — callers must never report "verified" without
+/// actually having checked against the key they were asked to trust.
+pub fn verify_manifest_text_trusted(text: &str, signing: Option<&Signing>, source: Option<&str>, trusted_key: Option<&str>) -> SignatureResult {
     let s = match signing {
         None => return SignatureResult::new("unsigned", "manifest declares no signature", None),
         Some(s) => s,
@@ -57,13 +71,13 @@ pub fn verify_manifest_text(text: &str, signing: Option<&Signing>, source: Optio
             return SignatureResult::new("unverifiable", format!("unsupported signing scheme '{}'", scheme), key_id);
         }
     }
-    verify_signature_material(text, s, signature, source, key_id)
+    verify_signature_material(text, s, signature, source, key_id, trusted_key)
 }
 
 /// Load the signature (and key), then run the ed25519 check. Only compiled with
 /// the `verify-ed25519` feature (the CLI); the WASM stub is below.
 #[cfg(feature = "verify-ed25519")]
-fn verify_signature_material(text: &str, s: &Signing, signature: &str, source: Option<&str>, mut key_id: Option<String>) -> SignatureResult {
+fn verify_signature_material(text: &str, s: &Signing, signature: &str, source: Option<&str>, mut key_id: Option<String>, trusted_key: Option<&str>) -> SignatureResult {
     // Locate the signature material (and possibly an embedded key + key id).
     let raw_sig = match load_material(signature, source) {
         Ok(v) => v,
@@ -95,9 +109,17 @@ fn verify_signature_material(text: &str, s: &Signing, signature: &str, source: O
         _ => return SignatureResult::new("invalid", "signature is not 64 ed25519 signature bytes", key_id),
     };
 
-    // Locate the public key. The manifest's declared key wins; the key embedded in
-    // the signature envelope is the last resort (self-attesting).
-    let (key_material, via) = if let Some(pk) = &s.public_key {
+    // Locate the public key. A pinned `trusted_key` wins over everything (it is
+    // the whole point of pinning: the manifest's own claims about its key must
+    // not be able to override it); otherwise the manifest's declared key wins,
+    // and the key embedded in the signature envelope is the last resort
+    // (self-attesting).
+    let (key_material, via) = if let Some(tk) = trusted_key {
+        match load_material(tk, None) {
+            Ok(m) => (m, "pinned key"),
+            Err(e) => return SignatureResult::new("unverifiable", format!("cannot load trusted key: {}", e), key_id),
+        }
+    } else if let Some(pk) = &s.public_key {
         match load_material(pk, source) {
             Ok(m) => (m, "declared key"),
             Err(_) if embedded_key.is_some() => (embedded_key.clone().unwrap(), "envelope key"),
@@ -129,7 +151,7 @@ fn verify_signature_material(text: &str, s: &Signing, signature: &str, source: O
 /// verifier and no filesystem to fetch a local one — report `unverifiable`, never
 /// fail open.
 #[cfg(not(feature = "verify-ed25519"))]
-fn verify_signature_material(_text: &str, _s: &Signing, _signature: &str, _source: Option<&str>, key_id: Option<String>) -> SignatureResult {
+fn verify_signature_material(_text: &str, _s: &Signing, _signature: &str, _source: Option<&str>, key_id: Option<String>, _trusted_key: Option<&str>) -> SignatureResult {
     SignatureResult::new("unverifiable", "signature present but this build has no ed25519 verifier (offline)", key_id)
 }
 

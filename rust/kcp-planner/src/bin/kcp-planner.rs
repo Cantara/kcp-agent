@@ -5,7 +5,7 @@
 
 use kcp_planner::{
     diff_plans, format_diff, format_plan, format_trace, format_validation, parse_manifest, plan, plan_from_artifact, plan_to_json, trace, trace_to_json,
-    validate_location, verify_manifest_text, versioned, Colors, PlanOptions,
+    validate_location, verify_manifest_text_trusted, versioned, Colors, PlanOptions,
 };
 use kcp_planner::planner::{BudgetInput, CapabilitiesInput};
 use kcp_planner::validate::load_local_manifest_text;
@@ -207,7 +207,19 @@ fn cmd_plan(a: &Args) {
     let p = plan(&manifest, &task, &options);
     // The CLI verifies the manifest signature by default and attaches the result
     // to the plan (mirrors the TS reference); the pure planner stays signature-free.
-    let sig = verify_manifest_text(&text, manifest.signing.as_ref(), Some(&source));
+    // `--trust-key`/`--require-signature` must be enforced here exactly as the
+    // `--follow` path enforces them (see `follow::Walk::visit`): a signature that
+    // doesn't check out against a pinned key is always fatal, and
+    // `--require-signature` additionally demands a `verified` status outright.
+    let sig = verify_manifest_text_trusted(&text, manifest.signing.as_ref(), Some(&source), a.trust_key.as_deref());
+    if sig.status == "invalid" {
+        eprintln!("kcp-planner: {}: signature invalid: {}", source, sig.detail);
+        exit(1);
+    }
+    if a.require_signature && sig.status != "verified" {
+        eprintln!("kcp-planner: {}: signature required but {}: {}", source, sig.status, sig.detail);
+        exit(1);
+    }
     if a.json {
         let v = versioned(plan_to_json(&p, &manifest, &options, &source, &sha256, &sig), "plan");
         println!("{}", serde_json::to_string_pretty(&v).unwrap());
