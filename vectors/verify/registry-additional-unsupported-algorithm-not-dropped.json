@@ -1,9 +1,9 @@
 {
   "name": "registry-additional-unsupported-algorithm-not-dropped",
-  "description": "REGISTRY profile: a genuine top-level EdDSA signature verifies; an additional entry names an algorithm this runtime's registry doesn't implement (ML-DSA-65-Ed25519 is vendored data but not yet claimed by src/signature-registry.ts's REGISTRY — that is Port 3) — it is reported as unsupported in `additional`, never silently dropped (RFC-0032 §6.3), and does not change the overall verified status",
+  "description": "REGISTRY profile: a genuine top-level EdDSA signature verifies; an additional entry names an algorithm no row in this runtime's registry has ever heard of (not ML-DSA-65-Ed25519 — Port 3 claims that row for real now; see the Port-3 hybrid vectors below for its own unsupported-on-this-runtime case, registry-dual-eddsa-and-hybrid-additional's expect_if_unsupported) — it is reported as unsupported in `additional`, never silently dropped (RFC-0032 §6.3), and does not change the overall verified status",
   "text": "project: signed\nversion: 1.0.0\nunits: []\n",
   "material": {
-    "rawSignature": "{\"key_id\":\"top-key\",\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\",\"additional_signatures\":[{\"key_id\":\"future-hybrid-key\",\"algorithm\":\"ML-DSA-65-Ed25519\",\"public_key\":\"MCowBQYDK2VwAyEA2SmKW6Ap4apDiV/Mob8QJPzkN1zL8eJuOL+7ZREzIXQ=\",\"signature\":\"TMzwJ493W2nRpmOK7iqdP4wRYbUJBqG2QGwY/sC8kl1e8yDT2EuMhN79y8L+8x+d+zMSoAb/6SD668eOmFcOAw==\"}]}",
+    "rawSignature": "{\"key_id\":\"top-key\",\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"wGB72FTUF9bThx57MZzXTby6To0QeO2wDt82r3scKlYB1Qb++E8NVi1UbImFgSGU90rbKcJ+l2nvkfuEa273AQ==\",\"additional_signatures\":[{\"key_id\":\"future-algorithm-key\",\"algorithm\":\"rsa-9999\",\"public_key\":\"MCowBQYDK2VwAyEA2SmKW6Ap4apDiV/Mob8QJPzkN1zL8eJuOL+7ZREzIXQ=\",\"signature\":\"TMzwJ493W2nRpmOK7iqdP4wRYbUJBqG2QGwY/sC8kl1e8yDT2EuMhN79y8L+8x+d+zMSoAb/6SD668eOmFcOAw==\"}]}",
     "declaredKey": null,
     "pinnedKey": null,
     "manifestKeyId": null,
@@ -17,8 +17,8 @@
     "quantumSafe": false,
     "additional": [
       {
-        "keyId": "future-hybrid-key",
-        "algorithm": "ML-DSA-65-Ed25519",
+        "keyId": "future-algorithm-key",
+        "algorithm": "rsa-9999",
         "status": "unsupported"
       }
     ]

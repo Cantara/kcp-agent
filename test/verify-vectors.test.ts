@@ -17,6 +17,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyResolved, type ResolvedMaterial, type SignatureResult } from "../src/verify.js";
+import { isAlgorithmImplemented } from "../src/signature-registry.js";
 
 const DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "vectors", "verify");
 
@@ -29,6 +30,11 @@ interface VerifyVector {
   /** When true, `implemented` is a predicate returning false for every algorithm. */
   implementedReturnsFalse?: boolean;
   expect: SignatureResult;
+  /** Port 3 (design-v1.md §1.8): the outcome when a named algorithm's row is
+   *  NOT implemented in the running process — "support is a property of the
+   *  runtime". Keyed by registry algorithm name; present only on vectors
+   *  that touch a row whose capability can vary (today: ML-DSA-65-Ed25519). */
+  expect_if_unsupported?: Record<string, SignatureResult>;
 }
 
 /** `null` -> absent, exactly as scripts/gen-verify-vectors.mjs encodes the vector's `material`. */
@@ -58,9 +64,38 @@ describe("verifyResolved() conformance vectors — the pure core reproduces ever
 
   for (const v of vectors) {
     it(`${v.name}: ${v.description}`, async () => {
-      const implemented = v.implementedReturnsFalse ? () => false : undefined;
-      const result = await verifyResolved(v.text, toMaterial(v.material), implemented);
+      if (v.implementedReturnsFalse) {
+        const result = await verifyResolved(v.text, toMaterial(v.material), () => false);
+        expect(result).toEqual(v.expect);
+        return;
+      }
+      // Port 3 (design-v1.md §1.8): a vector carrying `expect_if_unsupported`
+      // is run against the REAL self-test (`isAlgorithmImplemented`), never
+      // forced either way — so this suite exercises the actual capability of
+      // whichever Node version runs it (CI runs this on both Node 22, where
+      // the hybrid row is genuinely unsupported, and Node >= 24.8, where it
+      // genuinely is), and picks the matching frozen expectation.
+      const result = await verifyResolved(v.text, toMaterial(v.material), isAlgorithmImplemented);
+      if (v.expect_if_unsupported) {
+        const unsupportedAlgorithm = Object.keys(v.expect_if_unsupported).find((alg) => !isAlgorithmImplemented(alg));
+        if (unsupportedAlgorithm) {
+          expect(result).toEqual(v.expect_if_unsupported[unsupportedAlgorithm]);
+          return;
+        }
+      }
       expect(result).toEqual(v.expect);
     });
   }
+
+  // Without this, a vector that drifts to carry NO `expect_if_unsupported`
+  // while genuinely touching the hybrid row's capability would pass on
+  // whichever Node version happens to run it and silently stop proving
+  // anything about the other one.
+  it("every vector naming ML-DSA-65-Ed25519 anywhere in its material carries expect_if_unsupported", () => {
+    for (const v of vectors) {
+      if (JSON.stringify(v.material).includes("ML-DSA-65-Ed25519") && !v.name.includes("downgrade")) {
+        expect(v.expect_if_unsupported, `${v.name} touches the hybrid row but has no expect_if_unsupported`).toBeDefined();
+      }
+    }
+  });
 });

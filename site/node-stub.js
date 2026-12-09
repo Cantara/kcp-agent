@@ -24,6 +24,13 @@ export const isAbsolute = (p) => String(p).startsWith("/") || /^[A-Za-z]:[\\/]/.
 export const webcrypto = globalThis.crypto;
 // createHash is only reached via planTree/loadPlannedUnits (I/O paths the site never calls)
 export const createHash = die("crypto.createHash");
+// createPublicKey/verify (node:crypto's plain, non-WebCrypto API) are reached
+// only by the Port 3 ML-DSA-65-Ed25519 hybrid construction
+// (src/signature-registry.ts), itself reachable only through the REGISTRY
+// profile's strict signature dispatch — an I/O-adjacent, server-side
+// verification path the site's playground never calls.
+export const createPublicKey = die("crypto.createPublicKey");
+export const verify = die("crypto.verify");
 
 // node:readline (mcp.ts — never bundled, but keep the stub total)
 export const createInterface = die("readline.createInterface");

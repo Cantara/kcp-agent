@@ -1,0 +1,39 @@
+# The Hybrid-Sealed Ledger — Port 3 (pqc-design/design-v1.md §1.6; RFC-0033).
+#
+# `signing` points at a DUAL-signed envelope (RFC-0033 §5.2): an ordinary
+# top-level EdDSA signature (today's only algorithm, unaffected by this
+# series) plus a genuinely verifying ML-DSA-65-Ed25519 signature carried as
+# an `additional_signatures` entry. Without a pinned hybrid key
+# (`--trust-key`), the result is driven by the EdDSA top level exactly as
+# before (RFC-0033 R3: "a dual-signed manifest read by a user who has not
+# pinned a hybrid key is accepted on its Ed25519 signature exactly as
+# today") — the `additional` field in the JSON result is what makes that
+# visible rather than silent.
+#
+# Both signatures were produced by scripts/seal-hybrid-example.mjs with
+# fresh, throwaway keys generated only for this example (Node >= 24.8
+# required to regenerate — the private keys never leave that process).
+# Re-seal after editing this file's bytes: node scripts/seal-hybrid-example.mjs
+
+kcp_version: "0.25"
+project: sealed-hybrid-ledger
+version: 1.0.0
+updated: "2026-12-09"
+language: en
+
+trust:
+  provenance:
+    publisher: "Sealed Hybrid Ledger Example AS"
+
+signing:
+  scheme: ed25519
+  scope: this-manifest
+  signature: knowledge.yaml.sig
+
+units:
+  - id: hybrid-provenance-ledger
+    path: ledger.md
+    intent: "The provenance ledger for the dual EdDSA + ML-DSA-65-Ed25519 signed example"
+    scope: global
+    audience: [agent, human]
+    triggers: [provenance, ledger, hybrid, post-quantum]

@@ -2,9 +2,10 @@
 // every row src/signature-registry.ts's `REGISTRY` claims must equal, field
 // for field, the matching row in the vendored
 // vectors/signature/registry/signature-algorithms.json, and `EdDSA` must
-// always be present. Port 1 claims only `EdDSA` — the vendored file's second
-// row (`ML-DSA-65-Ed25519`) is deliberately not claimed yet, and this test
-// does not require it to be.
+// always be present. Port 1 claimed only `EdDSA`; Port 3 claims the vendored
+// file's second row too (`ML-DSA-65-Ed25519`), now that
+// src/signature-registry.ts implements its `rfc10073-mldsa-ed25519`
+// construction and real self-test.
 
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -28,8 +29,8 @@ describe("src/signature-registry.ts REGISTRY matches the vendored registry file"
     expect(REGISTRY.some((r) => r.name === "EdDSA")).toBe(true);
   });
 
-  it("claims only EdDSA in Port 1 (ML-DSA-65-Ed25519 is vendored for later ports, not claimed yet)", () => {
-    expect(REGISTRY.map((r) => r.name)).toEqual(["EdDSA"]);
+  it("claims both vendored rows as of Port 3 (EdDSA from Port 1, ML-DSA-65-Ed25519 from Port 3)", () => {
+    expect(REGISTRY.map((r) => r.name)).toEqual(["EdDSA", "ML-DSA-65-Ed25519"]);
   });
 
   for (const claimed of REGISTRY) {
