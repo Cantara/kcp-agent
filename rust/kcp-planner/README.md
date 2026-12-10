@@ -73,6 +73,23 @@ The **decision trace** (`trace()`) and **plan diff** (`diff_plans()`) are valida
 TypeScript reference (`npm run gen:rust-fixtures`), and `tests/{trace,diff}_conformance.rs`
 reproduce them byte-for-byte — including every per-gate detail string.
 
+## Signature verification
+
+The CLI (`src/bin/kcp-planner.rs`) verifies a manifest's `signing` block before planning,
+fail-closed: an invalid signature is always an error, an unverifiable one (key unreachable) is a
+warning unless `--require-signature`. The registry (`src/signature_registry.rs`) carries two
+rows — plain Ed25519 (`ed25519-dalek`) and the quantum-safe **ML-DSA-65-Ed25519** hybrid
+(`src/signature_mldsa.rs`, via the [`fips204`](https://crates.io/crates/fips204) crate, feature
+`verify-mldsa`, on by default) — both proven against the shared conformance vectors
+(`vectors/signature/`) alongside the TypeScript reference and the Java port.
+
+`--require-signature` takes an optional level (`src/signature_requirement.rs`): the bare flag or
+`=any` accepts any verified signature; `=quantum-safe` additionally requires that the verified
+signature be a quantum-safe registry row. Without `--trust-key` either level is an integrity
+check only (the manifest is checked against the key its own envelope supplies); pin a key for
+`=quantum-safe` to also be an authenticity guarantee. `vectors/require-signature/` pins the
+exact behavior, replayed identically by all three implementations.
+
 ## Design notes
 
 - **Deterministic.** No clock, no randomness, no map-iteration-order dependence. `as_of` is the
