@@ -5,14 +5,20 @@
 //! `test/signature-registry.test.ts`, `test/signature-dispatch.test.ts` and
 //! `test/signature-eddsa-vectors.test.ts`, and the Java port's equivalents.
 //!
-//! "Port 5a" (`.claude/pqc-design/design-v1.md`): the table claims both rows, but
-//! only `ed25519-pure` has a construction. The hybrid row must report "not
-//! implemented" — never a crash, never a false accept.
+//! The table claims both rows in every build. `ed25519-pure` always has a
+//! construction; the hybrid row's `rfc10073-mldsa-ed25519` only with the
+//! `verify-mldsa` Cargo feature ("Port 5b", `.claude/pqc-design/design-v1.md`),
+//! and `tests/signature_mldsa_conformance.rs` covers it there. THIS file pins the
+//! other build — `cargo test --no-default-features --features network` — where
+//! the hybrid row must report "not implemented": never a crash, never a false
+//! accept, not even for a genuinely valid signature. That is the Rust
+//! counterpart of the Java port's Bouncy-Castle-absent test run.
 #![cfg(feature = "verify-ed25519")]
 
 use kcp_planner::signature_envelope::base64_decode;
 use kcp_planner::signature_registry::{
-    construction_for, find_row, is_algorithm_implemented, is_row_implemented, verify_candidate, Candidate, ParamValue, SignatureAlgorithmRow, REGISTRY,
+    construction_for, find_row, is_algorithm_implemented, is_row_implemented, raw_construction_for, verify_candidate, Candidate, ParamValue,
+    SignatureAlgorithmRow, REGISTRY,
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -61,13 +67,32 @@ fn every_claimed_row_equals_the_vendored_registry_file() {
     assert_eq!(REGISTRY.len(), file_rows.len(), "the Rust table should claim every vendored row");
 }
 
-/// The whole point of Port 5a's scope: the hybrid row's DATA is present, its
-/// construction is not, and that is reported as a capability — not an error.
+/// The hybrid row's DATA is claimed in every build, whichever features are on.
+#[test]
+fn hybrid_row_data_is_always_registered() {
+    let row = find_row(REGISTRY, "ML-DSA-65-Ed25519").expect("the hybrid row's data is claimed");
+    assert!(row.quantum_safe);
+    assert_eq!(row.construction, "rfc10073-mldsa-ed25519");
+    assert!(construction_for(row.construction).is_none(), "the hybrid is never a single-key construction");
+    // The capability and the wiring always agree — no build reports the row as
+    // implemented without a construction, or the reverse.
+    assert_eq!(is_algorithm_implemented(row.name), raw_construction_for(row.construction).is_some());
+    assert_eq!(is_algorithm_implemented(row.name), cfg!(feature = "verify-mldsa"), "implemented exactly when built with `verify-mldsa`");
+    // `ed25519-pure` is not a raw construction, and unknown names are nothing.
+    assert!(raw_construction_for("ed25519-pure").is_none());
+    assert!(raw_construction_for("").is_none());
+    assert!(raw_construction_for("rfc10073-mldsa-ed448").is_none());
+}
+
+/// A build WITHOUT the `verify-mldsa` feature: the hybrid row's DATA is present,
+/// its construction is not, and that is reported as a capability — not an error.
+#[cfg(not(feature = "verify-mldsa"))]
 #[test]
 fn hybrid_row_is_registered_but_not_implemented() {
     let row = find_row(REGISTRY, "ML-DSA-65-Ed25519").expect("the hybrid row's data is claimed");
     assert!(row.quantum_safe);
-    assert!(construction_for(row.construction).is_none(), "no ML-DSA construction is wired before Port 5b");
+    assert!(construction_for(row.construction).is_none(), "no ML-DSA construction is wired without `verify-mldsa`");
+    assert!(raw_construction_for(row.construction).is_none(), "no ML-DSA construction is wired without `verify-mldsa`");
     assert!(!is_algorithm_implemented("ML-DSA-65-Ed25519"));
     assert!(!is_row_implemented(row, &is_algorithm_implemented));
 
@@ -80,6 +105,32 @@ fn hybrid_row_is_registered_but_not_implemented() {
     assert!(!verify_candidate(REGISTRY, &candidate, b"message", &always), "a stand-in predicate must not conjure a construction");
     let short = Candidate { algorithm: row.name, public_key: &public_key[..44], signature: &signature[..64] };
     assert!(!verify_candidate(REGISTRY, &short, b"message", &always));
+}
+
+/// The same build, against the real thing: all 26 vendored hybrid vectors —
+/// four of them genuinely VALID signatures — through the production table. Not
+/// one may verify, with the real predicate or with one that claims everything
+/// is implemented, and the capability is asked repeatedly to show the answer is
+/// stable. A build that cannot check a signature must never say it checked it.
+#[cfg(not(feature = "verify-mldsa"))]
+#[test]
+fn without_the_feature_no_hybrid_vector_verifies_not_even_the_valid_ones() {
+    let file = load("ml-dsa-65-ed25519.json");
+    let vectors = file["vectors"].as_array().expect("vectors");
+    assert_eq!(vectors.len(), 26);
+    let mut valid = 0;
+    for v in vectors {
+        let public_key = base64_decode(str_of(v, "public_key"));
+        let signature = base64_decode(str_of(v, "signature"));
+        let message = base64_decode(str_of(v, "message_b64"));
+        let candidate = Candidate { algorithm: str_of(v, "algorithm"), public_key: &public_key, signature: &signature };
+        assert_eq!(candidate.algorithm, "ML-DSA-65-Ed25519");
+        valid += usize::from(str_of(v, "expect") == "valid");
+        assert!(!is_algorithm_implemented(candidate.algorithm));
+        assert!(!verify_candidate(REGISTRY, &candidate, &message, &is_algorithm_implemented), "{}", str_of(v, "name"));
+        assert!(!verify_candidate(REGISTRY, &candidate, &message, &always), "{}: a stand-in predicate must not conjure a construction", str_of(v, "name"));
+    }
+    assert_eq!(valid, 4, "the corpus holds four valid signatures, and this build accepted none of them");
 }
 
 #[test]
@@ -156,4 +207,9 @@ fn dispatch_follows_the_table_it_is_given() {
 
     // An unimplemented row is refused before its construction is looked at.
     assert!(!verify_candidate(&[synthetic], &candidate, &message, &|_| false));
+    // The row's declared KEY length is enforced as its signature length is: the
+    // same candidate under a row that declares one byte more is refused.
+    let longer_key = SignatureAlgorithmRow { public_key_len: synthetic.public_key_len + 1, ..synthetic };
+    assert!(verify_candidate(&[synthetic], &candidate, &message, &always));
+    assert!(!verify_candidate(&[longer_key], &candidate, &message, &always));
 }

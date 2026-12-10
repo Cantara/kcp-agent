@@ -33,7 +33,11 @@ pub mod replay;
 pub mod session;
 #[cfg(feature = "verify-ed25519")]
 pub mod signature_envelope;
+#[cfg(feature = "verify-mldsa")]
+pub mod signature_mldsa;
 pub mod signature_registry;
+#[cfg(feature = "verify-mldsa")]
+pub mod signature_selftest;
 #[cfg(feature = "network")]
 pub mod synthesize;
 pub mod trace;

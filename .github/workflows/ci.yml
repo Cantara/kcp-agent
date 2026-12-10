@@ -60,6 +60,13 @@ jobs:
           components: clippy
       - run: cargo test --manifest-path rust/kcp-planner/Cargo.toml --locked
       - run: cargo clippy --manifest-path rust/kcp-planner/Cargo.toml --all-targets -- -D warnings
+      # The same suite in a build WITHOUT the `verify-mldsa` feature (no fips204,
+      # so no ML-DSA construction): the hybrid row must be reported as "not
+      # implemented in this runtime" - unverifiable / unsupported, never verified,
+      # never a crash. Support is a property of the build, so both builds are
+      # tested for real (the Rust counterpart of the Java Bouncy-Castle-absent run).
+      - run: cargo test --manifest-path rust/kcp-planner/Cargo.toml --locked --no-default-features --features network
+      - run: cargo clippy --manifest-path rust/kcp-planner/Cargo.toml --all-targets --no-default-features --features network -- -D warnings
 
   # The Java port (java/) must reproduce every conformance vector too — the same
   # corpus, a third independent implementation. The reactor builds the core planner

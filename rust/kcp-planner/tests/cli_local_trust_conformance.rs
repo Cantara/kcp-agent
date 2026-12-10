@@ -163,7 +163,9 @@ fn local_manifest_require_signature_passes_for_verified_signed_manifest() {
 
 // ── the REGISTRY profile through the CLI (`examples/sealed-hybrid`) ──────────
 // The same wiring, on a dual-signed envelope: an EdDSA top level plus an
-// ML-DSA-65-Ed25519 additional signature this build cannot check.
+// ML-DSA-65-Ed25519 additional signature. A binary built with the `verify-mldsa`
+// feature (the default) checks it for real; one built without it cannot, and
+// must say so. Both are pinned, each under its own `cfg`.
 
 fn signature_block(o: &Output) -> serde_json::Value {
     let plan: serde_json::Value = serde_json::from_str(&stdout(o)).unwrap_or_else(|e| panic!("plan --json output: {}\n{}", e, stdout(o)));
@@ -171,6 +173,7 @@ fn signature_block(o: &Output) -> serde_json::Value {
 }
 
 /// The hybrid public key carried by the example's additional signature.
+#[cfg(feature = "verify-ed25519")]
 fn sealed_hybrid_key() -> String {
     let sig = std::fs::read_to_string(examples_dir().join("sealed-hybrid/knowledge.yaml.sig")).expect("read sealed-hybrid signature");
     let envelope: serde_json::Value = serde_json::from_str(&sig).expect("envelope json");
@@ -179,6 +182,84 @@ fn sealed_hybrid_key() -> String {
     additional["public_key"].as_str().expect("public_key").to_string()
 }
 
+#[cfg(feature = "verify-mldsa")]
+#[test]
+fn dual_signed_manifest_reports_the_verified_hybrid_signature_in_json() {
+    let sealed_hybrid = examples_dir().join("sealed-hybrid");
+    let o = run(&["plan", "task", "--manifest", sealed_hybrid.to_str().unwrap(), "--require-signature", "--json"]);
+    assert!(o.status.success(), "the dual-signed example verifies, got exit {:?}\nstderr: {}", o.status.code(), stderr(&o));
+    // Without a pinned hybrid key the result is still driven by the EdDSA top
+    // level (RFC-0033 R3) — `additional` is what shows the hybrid was checked.
+    assert_eq!(
+        signature_block(&o),
+        serde_json::json!({
+            "status": "verified",
+            "detail": "EdDSA signature verified (envelope key)",
+            "keyId": "sealed-hybrid-eddsa-2026",
+            "algorithm": "EdDSA",
+            "quantumSafe": false,
+            "additional": [{ "keyId": "sealed-hybrid-mldsa65-ed25519-2026", "algorithm": "ML-DSA-65-Ed25519", "status": "verified" }],
+        })
+    );
+}
+
+#[cfg(feature = "verify-mldsa")]
+#[test]
+fn pinned_hybrid_key_is_verified_and_quantum_safe_with_an_ml_dsa_verifier() {
+    let sealed_hybrid = examples_dir().join("sealed-hybrid");
+    let key = sealed_hybrid_key();
+    let o = run(&["plan", "task", "--manifest", sealed_hybrid.to_str().unwrap(), "--trust-key", &key, "--require-signature", "--json"]);
+    assert!(o.status.success(), "a pinned hybrid key that signed the manifest verifies, got exit {:?}\nstderr: {}", o.status.code(), stderr(&o));
+    assert_eq!(
+        signature_block(&o),
+        serde_json::json!({
+            "status": "verified",
+            "detail": "ML-DSA-65-Ed25519 signature verified (pinned key)",
+            "keyId": "sealed-hybrid-mldsa65-ed25519-2026",
+            "algorithm": "ML-DSA-65-Ed25519",
+            "quantumSafe": true,
+            "additional": [{ "keyId": "sealed-hybrid-mldsa65-ed25519-2026", "algorithm": "ML-DSA-65-Ed25519", "status": "verified" }],
+        })
+    );
+}
+
+/// Through the real binary: one bit of ONLY the ML-DSA component, then of ONLY
+/// the Ed25519 component, of the example's hybrid signature. Either is fatal,
+/// with or without the hybrid key pinned — the genuine EdDSA top-level signature
+/// does not rescue the envelope.
+#[cfg(feature = "verify-mldsa")]
+#[test]
+fn dual_signed_manifest_with_one_hybrid_component_flipped_is_invalid() {
+    use kcp_planner::signature_envelope::{base64_decode, base64_encode};
+    let key = sealed_hybrid_key();
+    for (label, byte) in [("mldsa", 1500usize), ("ed25519", 3309 + 32)] {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("sealed-hybrid-{}-flipped", label));
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        for file in ["knowledge.yaml", "knowledge.yaml.sig", "ledger.md"] {
+            std::fs::copy(examples_dir().join("sealed-hybrid").join(file), dir.join(file)).expect("copy example file");
+        }
+        let mut envelope: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("knowledge.yaml.sig")).expect("read signature")).expect("envelope json");
+        let mut signature = base64_decode(envelope["additional_signatures"][0]["signature"].as_str().expect("signature"));
+        assert_eq!(signature.len(), 3373);
+        signature[byte] ^= 0x01;
+        envelope["additional_signatures"][0]["signature"] = serde_json::json!(base64_encode(&signature));
+        std::fs::write(dir.join("knowledge.yaml.sig"), envelope.to_string()).expect("write tampered signature");
+
+        for pin in [None, Some(key.as_str())] {
+            let mut args = vec!["plan", "task", "--manifest", dir.to_str().unwrap(), "--json"];
+            if let Some(pin) = pin {
+                args.extend(["--trust-key", pin]);
+            }
+            let o = run(&args);
+            assert!(!o.status.success(), "{} component flipped (pin: {}) must fail, got exit {:?}\nstdout: {}", label, pin.is_some(), o.status.code(), stdout(&o));
+            assert!(stderr(&o).contains("signature invalid"), "got: {}", stderr(&o));
+            assert!(stderr(&o).contains("ML-DSA-65-Ed25519 signature does not match manifest bytes"), "got: {}", stderr(&o));
+            assert!(!stdout(&o).contains("\"status\": \"verified\""), "got: {}", stdout(&o));
+        }
+    }
+}
+
+#[cfg(all(feature = "verify-ed25519", not(feature = "verify-mldsa")))]
 #[test]
 fn dual_signed_manifest_reports_the_unchecked_hybrid_signature_in_json() {
     let sealed_hybrid = examples_dir().join("sealed-hybrid");
@@ -197,6 +278,7 @@ fn dual_signed_manifest_reports_the_unchecked_hybrid_signature_in_json() {
     );
 }
 
+#[cfg(all(feature = "verify-ed25519", not(feature = "verify-mldsa")))]
 #[test]
 fn pinned_hybrid_key_is_never_reported_verified_without_an_ml_dsa_verifier() {
     // This build has no ML-DSA construction. Pinning the hybrid key asks for a
