@@ -602,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "kcp-planner"
-version = "0.20.0"
+version = "0.29.0"
 dependencies = [
  "ed25519-dalek",
  "fips204",

@@ -8,8 +8,8 @@
 
 kcp_version: "0.32"
 project: kcp-agent
-version: 0.28.1
-updated: "2026-12-09"
+version: 0.29.0
+updated: "2026-12-10"
 language: en
 
 trust:
