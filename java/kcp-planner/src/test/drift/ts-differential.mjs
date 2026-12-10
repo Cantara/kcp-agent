@@ -16,14 +16,23 @@
 //       (>= 24.8).
 //
 //   node ts-differential.mjs generate <repo-root> <fixture.json>
-//       Regenerates the committed fixture: fresh keys, fresh signatures, and
-//       the reference's own verdict recorded next to every case. Same
-//       requirements as `replay`.
+//       Regenerates the committed fixture and records the reference's own
+//       verdict next to every case. Same requirements as `replay`.
+//
+//       Regeneration is byte-stable: run it twice and the file does not change
+//       (other than `generated_with` when the Node version differs). The keys
+//       are FIXED test-only constants (an Ed25519 PKCS#8 key and an ML-DSA-65
+//       seed, below) and Ed25519 signing is deterministic. ML-DSA signing is
+//       randomized and Node exposes no deterministic mode, so an ML-DSA
+//       signature already in the fixture is reused whenever it still verifies
+//       over the same message under the fixed key; only a message the fixture
+//       has no signature for yet gets a fresh one. Delete the fixture first to
+//       force all-new ML-DSA signatures.
 //
 // The fixture is consumed by TypeScriptDifferentialTest (same module).
 
-import { createHash, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -64,6 +73,7 @@ if (mode === "normalize") {
       keyId: r.keyId ?? null,
       algorithm: r.algorithm ?? null,
       quantumSafe: r.quantumSafe ?? null,
+      additional: r.additional ? r.additional.map((a) => ({ keyId: a.keyId ?? null, algorithm: a.algorithm ?? null, status: a.status })) : null,
       warnings: r.warnings ?? null,
     };
   };
@@ -103,19 +113,82 @@ if (mode === "normalize") {
       return der.subarray(der.length - n);
     };
 
-    const ed = generateKeyPairSync("ed25519");
+    // Fixed, test-only keys, so that regenerating does not rewrite the whole
+    // fixture. They protect nothing and exist nowhere else.
+    //   Ed25519:   PKCS#8 DER (RFC 8410) around a fixed 32-byte seed.
+    //   ML-DSA-65: PKCS#8 DER in the seed-only form (RFC 9881, `seed [0]`)
+    //              around a fixed 32-byte seed; the key pair is derived from it.
+    const ED_SEED = createHash("sha256").update("kcp-agent java ts-differential fixture: ed25519").digest();
+    const MLDSA_SEED = createHash("sha256").update("kcp-agent java ts-differential fixture: ml-dsa-65").digest();
+    const edPrivate = createPrivateKey({
+      key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), ED_SEED]),
+      format: "der",
+      type: "pkcs8",
+    });
+    const mldsaPrivate = createPrivateKey({
+      key: Buffer.concat([Buffer.from("3034020100300b060960864801650304031204228020", "hex"), MLDSA_SEED]),
+      format: "der",
+      type: "pkcs8",
+    });
+    const ed = { privateKey: edPrivate, publicKey: createPublicKey(edPrivate) };
+    const mldsa = { privateKey: mldsaPrivate, publicKey: createPublicKey(mldsaPrivate) };
     const edRaw = rawTail(ed.publicKey, 32);
-    const mldsa = generateKeyPairSync("ml-dsa-65");
     const mldsaRaw = rawTail(mldsa.publicKey, P.mldsa_public_key_len);
-    const signMldsa = (message) => sign(null, mPrime(message), { key: mldsa.privateKey, context: Buffer.from(P.label, "ascii") });
+    const mldsaContext = Buffer.from(P.label, "ascii");
+
+    // ML-DSA signatures already in the fixture (see the header: reused when
+    // they still verify, because ML-DSA signing is randomized).
+    const MLDSA_SIGNATURE_LEN = 3309;
+    const previousMldsaSignatures = [];
+    if (existsSync(fixturePath)) {
+      try {
+        const previous = JSON.parse(readFileSync(fixturePath, "utf8"));
+        for (const m of Object.values(previous.materials ?? {})) {
+          let envelope;
+          try {
+            envelope = JSON.parse(m.rawSignature);
+          } catch {
+            continue; // a raw (non-envelope) signature file
+          }
+          for (const candidate of [envelope, ...(envelope.additional_signatures ?? [])]) {
+            if (candidate?.algorithm !== "ML-DSA-65-Ed25519" || typeof candidate.signature !== "string") continue;
+            const sig = Buffer.from(candidate.signature, "base64");
+            if (sig.length === MLDSA_SIGNATURE_LEN + 64) previousMldsaSignatures.push(sig.subarray(0, MLDSA_SIGNATURE_LEN));
+          }
+        }
+      } catch {
+        // An unreadable previous fixture only costs byte-stability, never correctness.
+      }
+    }
+    const mldsaSignaturesByMessage = new Map();
+    const signMldsa = (message) => {
+      const id = message.toString("base64");
+      if (!mldsaSignaturesByMessage.has(id)) {
+        const reusable = previousMldsaSignatures.find((sig) => verify(null, mPrime(message), { key: mldsa.publicKey, context: mldsaContext }, sig));
+        mldsaSignaturesByMessage.set(id, reusable ?? sign(null, mPrime(message), { key: mldsa.privateKey, context: mldsaContext }));
+      }
+      return mldsaSignaturesByMessage.get(id);
+    };
 
     const materials = {};
     const cases = [];
 
-    // The four ways a signature reaches the verifier. Each returns the resolved
+    // The ways a signature reaches the verifier. Each returns the resolved
     // material for an Ed25519 key (raw 32 bytes) and a 64-byte Ed25519 signature
-    // maker — for the hybrid, the Ed25519 half signs M' rather than M.
+    // — for the hybrid, the Ed25519 half signs M' rather than M.
     const profiles = {
+      // A raw signature file checked against the key the MANIFEST declares
+      // (no pin): the declared-key path, with the manifest's own key id.
+      "legacy-raw-declared": {
+        edMessage: (m) => m,
+        material: (keyRaw, edSig) => ({
+          rawSignature: edSig.toString("base64"),
+          declaredKey: Buffer.concat([ED_SPKI, keyRaw]).toString("base64"),
+          pinnedKey: null,
+          manifestKeyId: "declared-key",
+          schemeHint: "ed25519",
+        }),
+      },
       "legacy-raw-pinned": {
         edMessage: (m) => m,
         material: (keyRaw, edSig) => ({
@@ -165,6 +238,35 @@ if (mode === "normalize") {
             algorithm: "ML-DSA-65-Ed25519",
             public_key: Buffer.concat([HYBRID_SPKI, mldsaRaw, keyRaw]).toString("base64"),
             signature: Buffer.concat([signMldsa(message), edSig]).toString("base64"),
+          }),
+          declaredKey: null,
+          pinnedKey: null,
+          manifestKeyId: null,
+          schemeHint: null,
+        }),
+      },
+      // "Dual" (RFC-0033 §5.2): a top-level EdDSA signature plus a hybrid in a
+      // NON-EMPTY `additional_signatures`. The additional candidate is checked
+      // against the same normalized message as the top level, so the reported
+      // `additional` status must follow the end-of-file tolerance too. Always
+      // under the honest keys: newline cases only, no degenerate-key cases.
+      "registry-dual": {
+        degenerate: false,
+        edMessage: (m) => m,
+        material: (keyRaw, edSig, message) => ({
+          rawSignature: JSON.stringify({
+            key_id: "probe-key",
+            algorithm: "EdDSA",
+            public_key: Buffer.concat([ED_SPKI, keyRaw]).toString("base64"),
+            signature: edSig.toString("base64"),
+            additional_signatures: [
+              {
+                key_id: "probe-hybrid-key",
+                algorithm: "ML-DSA-65-Ed25519",
+                public_key: Buffer.concat([HYBRID_SPKI, mldsaRaw, edRaw]).toString("base64"),
+                signature: Buffer.concat([signMldsa(message), sign(null, mPrime(message), ed.privateKey)]).toString("base64"),
+              },
+            ],
           }),
           declaredKey: null,
           pinnedKey: null,
@@ -251,6 +353,7 @@ if (mode === "normalize") {
     const smallOrderR = [base[1][1], base[0][1], withSign(base[0][1]), order8a, order8b, withSign(order8a), withSign(order8b), base[4][1]];
 
     for (const [profileName, profile] of Object.entries(profiles)) {
+      if (profile.degenerate === false) continue;
       for (const [keyName, keyRaw] of degenerate) {
         const keyObject = edKeyObject(keyRaw);
         let found;

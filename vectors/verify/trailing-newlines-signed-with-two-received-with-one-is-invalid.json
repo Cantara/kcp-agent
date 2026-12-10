@@ -1,0 +1,16 @@
+{
+  "name": "trailing-newlines-signed-with-two-received-with-one-is-invalid",
+  "description": "the end-of-file retry only ever produces text ending in exactly ONE newline: a signature made over text ending in two does not verify against the text ending in one (neither the exact bytes nor the normalized candidate is what was signed)",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\n",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"Nb8ka3KsVKk5KpOEFrOHqHecA7CRJ+Ah1MnvFuI2KDE7/Q0+VgH0rWngOvWbdsBXORGgOhJ4ITG8jUOGpUgJAA==\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "invalid",
+    "detail": "ed25519 signature does not match manifest bytes"
+  }
+}

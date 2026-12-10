@@ -178,6 +178,45 @@ small-order encodings are accepted by all three ports alike.
 holds everything else — including the end-of-file newline tolerance — to the
 reference's actual output.
 
+### The differential test
+
+`TypeScriptDifferentialTest` compares this verifier with what the TypeScript reference
+actually returns, case by case, from a committed fixture
+(`src/test/resources/drift/ts-differential.json`) that the built reference itself
+produced through `src/test/drift/ts-differential.mjs`. Three things about it are worth
+knowing before they surprise you:
+
+- **It reads `src/verify.ts`, so a TypeScript-only change can fail the Java build.**
+  The reference's end-of-file normalization is an inline expression, not an exported
+  function, so the generator carries a copy of it — and the test fails when
+  `src/verify.ts` no longer contains that exact expression at exactly two call sites
+  (LEGACY and REGISTRY). Reformatting it, renaming the variable, or adding a third call
+  site all trip it. That is deliberate: it is the only thing that stops the copy, and
+  with it the Java port, from going stale silently. The failure message says what to
+  update.
+- **Regenerating the fixture** needs the built reference and Node >= 24.8 (ML-DSA), from
+  the repository root:
+
+  ```sh
+  npm run build
+  node java/kcp-planner/src/test/drift/ts-differential.mjs generate . \
+    java/kcp-planner/src/test/resources/drift/ts-differential.json
+  ```
+
+  The keys are fixed test-only constants and existing ML-DSA signatures are reused
+  (ML-DSA signing is randomized), so regenerating with nothing changed leaves the file
+  byte-identical, and a real change shows up as a reviewable diff.
+- **The live runs.** Two tests spawn `node`: one compares the normalization on a few
+  thousand random inputs, the other replays every fixture case through `dist/verify.js`
+  to prove the fixture is still what the reference returns today. Locally they are
+  skipped when there is no `node`, no Node >= 24.8, no `dist/`, or a `dist/` older than
+  `src/` (run `npm run build`). CI's `java-conformance` job builds the reference first
+  and sets `KCP_REQUIRE_LIVE_REFERENCE=true`, which turns each of those skips into a
+  failure.
+
+The end-of-file rule itself is also in the shared corpus (`vectors/verify/trailing-*`),
+so the Rust port and any future port are held to it as well.
+
 `FederationWalker` walks a federated manifest tree — planning the root, then following
 each selected, un-credential-gated sub-manifest through the same guard — and propagates
 the spend committed upstream so the money budget is enforced tree-wide.

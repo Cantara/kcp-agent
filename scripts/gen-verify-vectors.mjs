@@ -216,6 +216,48 @@ const inputs = [
       schemeHint: "ed25519",
     },
   },
+  // The end-of-file retry is "strip every trailing U+000A, append exactly one" —
+  // nothing more. The three vectors below pin the parts of that rule the vector
+  // above cannot see (it only covers text with no trailing newline at all). A
+  // port that reaches for its regex engine's `$` gets these wrong: the Java
+  // port's `replaceAll("\\n*$", "\n")` both rejected the first and verified the
+  // second, and mangled the third.
+  {
+    name: "trailing-newlines-surplus-collapsed-to-one",
+    description: "text that gained extra trailing newlines still verifies when the signature was made over the text ending in exactly one: the end-of-file retry strips EVERY trailing newline and appends one (not one more, not one fewer)",
+    text: TEXT.replace(/\n+$/, "") + "\n\n\n",
+    material: {
+      rawSignature: envelope({ algorithm: "EdDSA", public_key: KEYS.A.pub, signature: signWith("A", TEXT.replace(/\n+$/, "") + "\n") }),
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: "ed25519",
+    },
+  },
+  {
+    name: "trailing-newlines-signed-with-two-received-with-one-is-invalid",
+    description: "the end-of-file retry only ever produces text ending in exactly ONE newline: a signature made over text ending in two does not verify against the text ending in one (neither the exact bytes nor the normalized candidate is what was signed)",
+    text: TEXT.replace(/\n+$/, "") + "\n",
+    material: {
+      rawSignature: envelope({ algorithm: "EdDSA", public_key: KEYS.A.pub, signature: signWith("A", TEXT.replace(/\n+$/, "") + "\n\n") }),
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: "ed25519",
+    },
+  },
+  {
+    name: "trailing-carriage-return-is-not-a-newline",
+    description: "only U+000A is stripped by the end-of-file retry: text ending in a lone carriage return gets one newline appended after it, so it verifies against a signature made over the CRLF-terminated text (and a port whose regex treats \\r as a line terminator would not)",
+    text: TEXT.replace(/\n+$/, "") + "\r",
+    material: {
+      rawSignature: envelope({ algorithm: "EdDSA", public_key: KEYS.A.pub, signature: signWith("A", TEXT.replace(/\n+$/, "") + "\r\n") }),
+      declaredKey: null,
+      pinnedKey: null,
+      manifestKeyId: null,
+      schemeHint: "ed25519",
+    },
+  },
   {
     name: "signature-wrong-byte-length-is-invalid",
     description: "a signature that decodes to something other than 64 bytes is invalid before any cryptography runs",

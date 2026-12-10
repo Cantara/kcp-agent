@@ -344,6 +344,9 @@ async function verifyLegacyProfile(
   const enc = new TextEncoder();
   // Verify the exact bytes; retry with a single trailing newline normalized,
   // which survives editor/git end-of-file differences without weakening the check.
+  // NB: the Java port's TypeScriptDifferentialTest pins the exact text of the
+  // expression below, here and at the REGISTRY call site further down — see
+  // java/kcp-planner/README.md ("The differential test") before changing it.
   const candidates = [text, text.replace(/\n*$/, "\n")];
   if (isRowImplemented(eddsaRow, implemented)) {
     for (const candidate of candidates) {
@@ -468,6 +471,8 @@ async function verifyRegistryProfile(
   // at a time — the trailing-newline tolerance is a property of how
   // kcp-agent obtains the signed bytes, not of an algorithm, so it is kept
   // for REGISTRY exactly as LEGACY already has it.
+  // NB: pinned textually by the Java port's TypeScriptDifferentialTest, like
+  // the LEGACY call site above — see java/kcp-planner/README.md.
   const messages = [registryEnc(text), registryEnc(text.replace(/\n*$/, "\n"))];
 
   async function verifies(row: SignatureAlgorithmRow, publicKey: Uint8Array, signature: Uint8Array): Promise<boolean> {

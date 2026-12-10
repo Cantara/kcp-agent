@@ -61,13 +61,34 @@ import org.junit.jupiter.api.TestFactory;
  * </ol>
  *
  * <p>Two further tests run the reference LIVE when it is available (a {@code
- * node} on the PATH; for the full replay also a built {@code dist/} and a Node
- * with ML-DSA support) and are skipped otherwise — the committed fixture is
- * what gates CI, the live runs are what prove the fixture is not stale.</p>
+ * node} on the PATH; for the full replay also a current {@code dist/} build and
+ * a Node with ML-DSA support) — they are what prove the committed fixture is
+ * the reference's behavior today and not a stale snapshot. On a machine without
+ * those they are skipped, and the committed fixture alone gates. CI's {@code
+ * java-conformance} job builds the reference first and sets {@value
+ * #REQUIRE_LIVE_REFERENCE_ENV}{@code =true}, which turns every one of those
+ * skips into a failure, so there the live runs can never silently not
+ * happen.</p>
+ *
+ * <p><b>Cross-language coupling, on purpose.</b> {@link
+ * #generatorMirrorsTheReferenceSourceExpression} reads {@code src/verify.ts}
+ * and fails this (Java) build when the reference's normalization expression is
+ * rewritten, reformatted, or gains or loses a call site. A TypeScript-only
+ * change can therefore fail the Java job; the fix is described in the failure
+ * message and in this module's README ("The differential test").</p>
  */
 class TypeScriptDifferentialTest {
 
     private static final String FIXTURE_RESOURCE = "/drift/ts-differential.json";
+
+    /** Set to {@code true} (CI does) to make an unavailable live reference a failure instead of a skip. */
+    static final String REQUIRE_LIVE_REFERENCE_ENV = "KCP_REQUIRE_LIVE_REFERENCE";
+
+    /** Profiles with newline cases; all but {@code registry-dual} also carry the degenerate-key cases. */
+    private static final List<String> PROFILES = List.of(
+            "legacy-raw-pinned", "legacy-raw-declared", "legacy-envelope", "registry-eddsa", "registry-hybrid", "registry-dual");
+    private static final List<String> DEGENERATE_PROFILES = List.of(
+            "legacy-raw-pinned", "legacy-raw-declared", "legacy-envelope", "registry-eddsa", "registry-hybrid");
 
     /** The reference's normalization expression, as it must appear in src/verify.ts and in the fixture generator. */
     private static final String REFERENCE_EXPRESSION = "text.replace(/\\n*$/, \"\\n\")";
@@ -105,15 +126,31 @@ class TypeScriptDifferentialTest {
 
     // --- fixture ----------------------------------------------------------------
 
-    private record Outcome(String status, String detail, String keyId, String algorithm, Boolean quantumSafe, List<String> warnings) {
+    /** Every field of a verification result. {@code additional} entries are rendered {@code keyId|algorithm|status}. */
+    private record Outcome(String status, String detail, String keyId, String algorithm, Boolean quantumSafe,
+            List<String> additional, List<String> warnings) {
         @SuppressWarnings("unchecked")
         static Outcome ofReference(Map<String, Object> ts) {
+            List<String> additional = null;
+            if (ts.get("additional") != null) {
+                additional = new ArrayList<>();
+                for (Map<String, Object> a : (List<Map<String, Object>>) ts.get("additional")) {
+                    additional.add(a.get("keyId") + "|" + a.get("algorithm") + "|" + a.get("status"));
+                }
+            }
             return new Outcome((String) ts.get("status"), (String) ts.get("detail"), (String) ts.get("keyId"),
-                    (String) ts.get("algorithm"), (Boolean) ts.get("quantumSafe"), (List<String>) ts.get("warnings"));
+                    (String) ts.get("algorithm"), (Boolean) ts.get("quantumSafe"), additional, (List<String>) ts.get("warnings"));
         }
 
         static Outcome ofJava(SignatureResult r) {
-            return new Outcome(r.status(), r.detail(), r.keyId(), r.algorithm(), r.quantumSafe(), r.warnings());
+            List<String> additional = null;
+            if (r.additional() != null) {
+                additional = new ArrayList<>();
+                for (AdditionalSignatureStatus a : r.additional()) {
+                    additional.add(a.keyId() + "|" + a.algorithm() + "|" + a.status());
+                }
+            }
+            return new Outcome(r.status(), r.detail(), r.keyId(), r.algorithm(), r.quantumSafe(), additional, r.warnings());
         }
     }
 
@@ -172,14 +209,22 @@ class TypeScriptDifferentialTest {
         return c.name().split("/")[1];
     }
 
-    /** What Java reports for a signature that does not verify, per profile — the reference's own strings for that outcome. */
-    private static String doesNotMatchDetail(Case c) {
-        return switch (profileOf(c)) {
-            case "legacy-raw-pinned", "legacy-envelope" -> "ed25519 signature does not match manifest bytes";
-            case "registry-eddsa" -> "EdDSA signature does not match manifest bytes";
-            case "registry-hybrid" -> "ML-DSA-65-Ed25519 signature does not match manifest bytes";
-            default -> throw new IllegalStateException("unknown profile in case " + c.name());
-        };
+    /**
+     * What the REFERENCE returned for the honest-key control of the same
+     * profile: a forged signature of the same shape, in the same kind of
+     * material, that simply does not verify. This is the complete outcome Java
+     * must report for a key it refuses to decode — taken from the reference's
+     * own output, not written down by hand.
+     */
+    private static Outcome referenceOutcomeForASignatureThatDoesNotVerify(Case c) throws IOException {
+        String controlName = "degenerate/" + profileOf(c) + "/control-honest-key";
+        for (Case other : fixture().cases()) {
+            if (other.name().equals(controlName)) {
+                assertEquals(SignatureResult.INVALID, other.reference().status(), controlName + ": reference");
+                return other.reference();
+            }
+        }
+        throw new IllegalStateException("no honest-key control for " + c.name());
     }
 
     /** RFC 8032 §5.1.3, computed independently of {@link #RFC_8032_INVALID_ENCODINGS}: must this encoding fail to decode? */
@@ -206,15 +251,26 @@ class TypeScriptDifferentialTest {
     void fixtureCoversBothSubjectsInEveryProfile() throws IOException {
         Fixture f = fixture();
         assertTrue(f.normalization().size() >= 30, "normalization inputs");
-        for (String profile : List.of("legacy-raw-pinned", "legacy-envelope", "registry-eddsa", "registry-hybrid")) {
+        assertEquals(new TreeSet<>(PROFILES), f.cases().stream().map(TypeScriptDifferentialTest::profileOf).collect(java.util.stream.Collectors.toCollection(TreeSet::new)));
+        for (String profile : PROFILES) {
             long newline = f.cases().stream().filter(c -> "newline".equals(c.group()) && profile.equals(profileOf(c))).count();
             long degenerate = f.cases().stream().filter(c -> "degenerate".equals(c.group()) && profile.equals(profileOf(c))).count();
             assertTrue(newline >= 100, profile + ": newline cases, got " + newline);
-            assertEquals(15, degenerate, profile + ": 14 degenerate keys + 1 honest-key control");
+            assertEquals(DEGENERATE_PROFILES.contains(profile) ? 15 : 0, degenerate, profile + ": 14 degenerate keys + 1 honest-key control");
             // Both verdicts must be represented, or agreement would prove nothing.
             assertTrue(f.cases().stream().anyMatch(c -> "newline".equals(c.group()) && profile.equals(profileOf(c)) && "verified".equals(c.reference().status())));
             assertTrue(f.cases().stream().anyMatch(c -> "newline".equals(c.group()) && profile.equals(profileOf(c)) && "invalid".equals(c.reference().status())));
         }
+        // The paths the profiles exist to reach are really reached: the manifest-declared
+        // key (with the manifest's key id), and a non-empty additional_signatures whose
+        // candidate verifies — under exact bytes and under the normalized retry alike.
+        assertTrue(f.cases().stream().anyMatch(c -> "legacy-raw-declared".equals(profileOf(c)) && c.material().declaredKey() != null
+                && "ed25519 signature verified (declared key)".equals(c.reference().detail()) && "declared-key".equals(c.reference().keyId())));
+        List<String> hybridAdditionalVerified = List.of("probe-hybrid-key|ML-DSA-65-Ed25519|verified");
+        assertTrue(f.cases().stream().anyMatch(c -> c.name().equals("newline/registry-dual/body/signed+\\n/received+\\n")
+                && hybridAdditionalVerified.equals(c.reference().additional())), "dual, exact bytes");
+        assertTrue(f.cases().stream().anyMatch(c -> c.name().equals("newline/registry-dual/body/signed+\\n/received+\\n\\n\\n")
+                && hybridAdditionalVerified.equals(c.reference().additional())), "dual, normalized retry");
         assertTrue(SignatureRegistry.isAlgorithmImplemented("ML-DSA-65-Ed25519"),
                 "the hybrid cases are only meaningful with the hybrid row implemented in this test runtime");
     }
@@ -230,8 +286,14 @@ class TypeScriptDifferentialTest {
         Path repoRoot = repoRoot();
         String reference = Files.readString(repoRoot.resolve("src").resolve("verify.ts"));
         assertEquals(2, countOccurrences(reference, REFERENCE_EXPRESSION),
-                "src/verify.ts no longer normalizes with " + REFERENCE_EXPRESSION + " at exactly two call sites — "
-                        + "update ManifestVerifier.normalizeTrailingNewlines, the generator, and regenerate the fixture");
+                "src/verify.ts no longer normalizes with " + REFERENCE_EXPRESSION + " at exactly two call sites. "
+                        + "This Java test pins the TypeScript source on purpose (see java/kcp-planner/README.md, "
+                        + "\"The differential test\"). If the change is only a reformat or rename, update REFERENCE_EXPRESSION "
+                        + "here and the copy in java/kcp-planner/src/test/drift/ts-differential.mjs. If the behavior changed "
+                        + "or a call site was added or removed, also update ManifestVerifier.normalizeTrailingNewlines and "
+                        + "its call sites, and regenerate the fixture: npm run build && node "
+                        + "java/kcp-planner/src/test/drift/ts-differential.mjs generate . "
+                        + "java/kcp-planner/src/test/resources/drift/ts-differential.json");
         String generator = Files.readString(generatorScript());
         assertEquals(1, countOccurrences(generator, "(text) => " + REFERENCE_EXPRESSION), "generator's copy of the expression");
     }
@@ -274,9 +336,13 @@ class TypeScriptDifferentialTest {
                     // The documented difference: the reference accepts, Java fails closed
                     // with the ordinary "does not verify" outcome — never an error, never
                     // "unverifiable", and identical in every profile.
+                    // The WHOLE outcome (status, detail, keyId, algorithm, quantumSafe,
+                    // additional, warnings) is the one the reference itself gives a
+                    // signature that does not verify in this profile.
                     assertEquals("verified", c.reference().status(), c.name() + ": reference");
                     assertEquals(SignatureResult.INVALID, java.status(), c.name() + ": java status");
-                    assertEquals(doesNotMatchDetail(c), java.detail(), c.name() + ": java detail");
+                    assertTrue(java.detail().endsWith("signature does not match manifest bytes"), c.name() + ": java detail " + java.detail());
+                    assertEquals(referenceOutcomeForASignatureThatDoesNotVerify(c), java, c.name() + ": java outcome");
                 } else {
                     assertEquals(c.reference(), java, c.name());
                 }
@@ -285,7 +351,7 @@ class TypeScriptDifferentialTest {
         return tests;
     }
 
-    /** The difference is exactly the six listed encodings, in all four profiles alike — LEGACY plain EdDSA included. */
+    /** The difference is exactly the six listed encodings, in all five profiles alike — LEGACY plain EdDSA included. */
     @Test
     void theDocumentedDifferenceIsExactlyTheSixRfc8032InvalidEncodings() throws IOException {
         Map<String, Set<String>> differingKeysByProfile = new LinkedHashMap<>();
@@ -301,7 +367,7 @@ class TypeScriptDifferentialTest {
             }
         }
         assertEquals(14, allKeys.size(), "the fourteen encodings of the eight small-order points");
-        assertEquals(4, differingKeysByProfile.size());
+        assertEquals(new TreeSet<>(DEGENERATE_PROFILES), differingKeysByProfile.keySet());
         Set<String> expected = new TreeSet<>(RFC_8032_INVALID_ENCODINGS);
         for (Map.Entry<String, Set<String>> e : differingKeysByProfile.entrySet()) {
             assertEquals(expected, e.getValue(), "profile " + e.getKey());
@@ -338,7 +404,7 @@ class TypeScriptDifferentialTest {
      */
     @Test
     void liveNodeNormalizationAgreesOnRandomInputs() throws Exception {
-        assumeTrue(nodeVersion() != null, "no node on PATH");
+        assumeOrRequire(nodeVersion() != null, "no node on PATH");
         List<String> inputs = new ArrayList<>();
         for (String[] n : fixture().normalization()) {
             inputs.add(n[1]);
@@ -379,12 +445,16 @@ class TypeScriptDifferentialTest {
     @SuppressWarnings("unchecked")
     void liveReferenceReplayStillMatchesTheCommittedFixture() throws Exception {
         int[] version = nodeVersion();
-        assumeTrue(version != null, "no node on PATH");
-        assumeTrue(version[0] > 24 || (version[0] == 24 && version[1] >= 8), "node < 24.8 has no usable ML-DSA");
+        assumeOrRequire(version != null, "no node on PATH");
+        assumeOrRequire(version[0] > 24 || (version[0] == 24 && version[1] >= 8), "node < 24.8 has no usable ML-DSA");
         Path repoRoot = repoRoot();
-        assumeTrue(Files.isRegularFile(repoRoot.resolve("dist").resolve("verify.js")), "reference not built (npm run build)");
+        assumeOrRequire(Files.isRegularFile(repoRoot.resolve("dist").resolve("verify.js")), "reference not built (npm run build)");
+        // A dist/ older than src/ would replay some earlier reference and fail (or
+        // pass) for reasons that have nothing to do with the code under test.
+        String stale = staleReferenceBuild(repoRoot);
+        assumeOrRequire(stale == null, "the built reference is out of date: " + stale + " — run `npm run build` in " + repoRoot);
         Path fixtureFile = Path.of("src", "test", "resources").resolve(FIXTURE_RESOURCE.substring(1)).toAbsolutePath();
-        assumeTrue(Files.isRegularFile(fixtureFile), "fixture not found on disk at " + fixtureFile);
+        assumeOrRequire(Files.isRegularFile(fixtureFile), "fixture not found on disk at " + fixtureFile);
 
         String out = runNode("", generatorScript().toString(), "replay", repoRoot.toString(), fixtureFile.toString());
         Map<String, Object> replay = (Map<String, Object>) ConformanceVectors.parseJson(out);
@@ -400,11 +470,35 @@ class TypeScriptDifferentialTest {
         for (int i = 0; i < liveCases.size(); i++) {
             Case c = f.cases().get(i);
             assertEquals(c.name(), liveCases.get(i).get("name"));
-            assertEquals(c.reference(), Outcome.ofReference((Map<String, Object>) liveCases.get(i).get("ts")), c.name() + ": live reference");
+            assertEquals(c.reference(), Outcome.ofReference((Map<String, Object>) liveCases.get(i).get("ts")),
+                    c.name() + ": the reference built in " + repoRoot.resolve("dist") + " no longer returns what the committed fixture "
+                            + "recorded. If src/ changed on purpose, regenerate the fixture (see java/kcp-planner/README.md, "
+                            + "\"The differential test\")");
         }
     }
 
     // --- helpers ------------------------------------------------------------------
+
+    /** Skips when the live reference is unavailable — unless {@value #REQUIRE_LIVE_REFERENCE_ENV} is set, in which case that is a failure. */
+    private static void assumeOrRequire(boolean available, String why) {
+        if ("true".equalsIgnoreCase(System.getenv(REQUIRE_LIVE_REFERENCE_ENV))) {
+            assertTrue(available, REQUIRE_LIVE_REFERENCE_ENV + "=true, but the live reference cannot be run: " + why);
+        }
+        assumeTrue(available, why);
+    }
+
+    /** A {@code src/*.ts} file modified after {@code dist/verify.js} was built, or {@code null} when the build is current. */
+    private static String staleReferenceBuild(Path repoRoot) throws IOException {
+        java.nio.file.attribute.FileTime built = Files.getLastModifiedTime(repoRoot.resolve("dist").resolve("verify.js"));
+        try (java.util.stream.Stream<Path> sources = Files.list(repoRoot.resolve("src"))) {
+            for (Path source : (Iterable<Path>) sources.filter(p -> p.toString().endsWith(".ts")).sorted()::iterator) {
+                if (Files.getLastModifiedTime(source).compareTo(built) > 0) {
+                    return "src/" + source.getFileName() + " is newer than dist/verify.js";
+                }
+            }
+        }
+        return null;
+    }
 
     private static Path repoRoot() {
         return ConformanceVectors.vectorsDir().getParent();
