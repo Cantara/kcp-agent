@@ -16,6 +16,7 @@ use crate::client::{is_url, load_manifest_text, normalize, resolve_local_manifes
 use crate::fetch::FetchGuard;
 use crate::model::parse_manifest;
 use crate::planner::{plan, AgentPlan, PlanOptions};
+use crate::signature_requirement::SignatureRequirement;
 use crate::verify::{verify_manifest_text_net, SignatureResult, VerifyOptions};
 
 /// Default ceiling on the total manifests fetched across a whole federated walk.
@@ -30,8 +31,11 @@ pub struct FollowOptions {
     pub max_nodes: Option<usize>,
     /// Skip signature verification entirely.
     pub no_verify: bool,
-    /// Fail-closed unless every fetched manifest has a *verified* signature.
-    pub require_signature: bool,
+    /// Fail-closed unless every fetched manifest's signature satisfies this
+    /// requirement: `Some(Any)` is any *verified* signature (the bare
+    /// `--require-signature`), `Some(QuantumSafe)` additionally requires the
+    /// determining algorithm to be quantum-safe. `None` requires nothing.
+    pub require_signature: Option<SignatureRequirement>,
     /// Pinned public key (path/URL/inline) for verification.
     pub trusted_key: Option<String>,
     /// Guard applied to every remote fetch (manifests, signatures, keys).
@@ -111,8 +115,8 @@ impl<'o> Walk<'o> {
                     node.signature = Some(sig);
                     return node;
                 }
-                if self.options.require_signature && sig.status != "verified" {
-                    node.error = Some(format!("signature required but {}: {}", sig.status, sig.detail));
+                if let Some(unmet) = self.options.require_signature.and_then(|r| r.error(&sig)) {
+                    node.error = Some(unmet);
                     node.signature = Some(sig);
                     return node;
                 }

@@ -36,6 +36,7 @@ pub mod signature_envelope;
 #[cfg(feature = "verify-mldsa")]
 pub mod signature_mldsa;
 pub mod signature_registry;
+pub mod signature_requirement;
 #[cfg(feature = "verify-mldsa")]
 pub mod signature_selftest;
 #[cfg(feature = "network")]
@@ -70,6 +71,7 @@ pub use model::{parse_manifest, Manifest, Unit};
 pub use plan_io::plan_from_artifact;
 pub use planner::{evaluate_routing, plan, score_unit, terms, AgentPlan, PlanOptions, RoutingEvaluation, ScoreResult};
 pub use trace::{trace, trace_outcome, DecisionTrace, GateName, TraceOutcome, GATE_ORDER};
+pub use signature_requirement::SignatureRequirement;
 pub use validate::{validate_location, validate_manifest, Finding, ValidationReport};
 pub use verify::{verify_manifest_text, verify_manifest_text_trusted, AdditionalSignatureStatus, SignatureResult};
 #[cfg(feature = "verify-ed25519")]

@@ -1,0 +1,42 @@
+{
+  "name": "quantum-safe--registry-dual-eddsa-and-hybrid-additional",
+  "description": "--require-signature=quantum-safe on a dual-signed manifest read WITHOUT a pinned hybrid key: the classical top-level signature determines the result (RFC-0033 R3), so the verified additional hybrid signature does not make it quantum-safe",
+  "requirement": "quantum-safe",
+  "verifyVector": "registry-dual-eddsa-and-hybrid-additional",
+  "signature": {
+    "status": "verified",
+    "detail": "EdDSA signature verified (envelope key)",
+    "keyId": "top-key",
+    "algorithm": "EdDSA",
+    "quantumSafe": false,
+    "additional": [
+      {
+        "keyId": "hybrid-key",
+        "algorithm": "ML-DSA-65-Ed25519",
+        "status": "verified"
+      }
+    ]
+  },
+  "expect": {
+    "error": "quantum-safe signature required but the manifest verified with EdDSA, which is not quantum-safe: EdDSA signature verified (envelope key) (a verified ML-DSA-65-Ed25519 additional signature is present; pin its key with --trust-key to have it determine the result)"
+  },
+  "expect_if_unsupported": {
+    "ML-DSA-65-Ed25519": {
+      "signature": {
+        "status": "verified",
+        "detail": "EdDSA signature verified (envelope key)",
+        "keyId": "top-key",
+        "algorithm": "EdDSA",
+        "quantumSafe": false,
+        "additional": [
+          {
+            "keyId": "hybrid-key",
+            "algorithm": "ML-DSA-65-Ed25519",
+            "status": "unsupported"
+          }
+        ]
+      },
+      "error": "quantum-safe signature required but the manifest verified with EdDSA, which is not quantum-safe: EdDSA signature verified (envelope key)"
+    }
+  }
+}

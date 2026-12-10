@@ -1,0 +1,14 @@
+{
+  "name": "quantum-safe--envelope-verified-embedded-key",
+  "description": "--require-signature=quantum-safe on a LEGACY-profile EdDSA envelope that verifies (no `algorithm` field in the result at all)",
+  "requirement": "quantum-safe",
+  "verifyVector": "envelope-verified-embedded-key",
+  "signature": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (envelope key)",
+    "keyId": "env-key"
+  },
+  "expect": {
+    "error": "quantum-safe signature required but the manifest verified with EdDSA, which is not quantum-safe: ed25519 signature verified (envelope key)"
+  }
+}

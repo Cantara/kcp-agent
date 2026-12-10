@@ -30,7 +30,8 @@
 //   --allow-private-hosts permit fetches to loopback/private/link-local hosts (and http://) — off by default
 //   --no-verify           skip manifest signature verification
 //   --require-signature   fail unless every manifest has a verified signature
-//   --trust-key <loc>     pinned ed25519 public key (path, URL, or inline) for verification
+//   --require-signature=quantum-safe   ...and that signature is quantum-safe (pair with --trust-key)
+//   --trust-key <loc>     pinned public key (path, URL, or inline) for verification: Ed25519, or the ML-DSA-65-Ed25519 hybrid key
 //   --trace               show the decision trace: per-unit gate cascade (plan only)
 //   --json                emit the result as JSON
 //   --correlation-id <id> opaque caller id echoed into the --json envelope (for audit joins)
@@ -82,8 +83,8 @@ import { trace as traceDecision } from "./trace.js";
 import { diffPlans } from "./diff.js";
 import { type ResolveOptions } from "./provider.js";
 import { encodePlanJson } from "./plan-json.js";
-import { type Args, OPTIONS, USAGE, UnknownOptionError, parseArgs } from "./args.js";
-export { type Args, OPTIONS, USAGE, UnknownOptionError, parseArgs } from "./args.js";
+import { type Args, OPTIONS, USAGE, UnknownOptionError, InvalidOptionValueError, parseArgs } from "./args.js";
+export { type Args, OPTIONS, USAGE, UnknownOptionError, InvalidOptionValueError, parseArgs } from "./args.js";
 
 function buildPlanOptions(a: Args): PlanOptions {
   return {
@@ -187,7 +188,7 @@ async function main() {
     a = parseArgs(process.argv.slice(2));
   } catch (err) {
     // Same message and exit code the parser used to produce inline.
-    if (err instanceof UnknownOptionError) { console.error(err.message); process.exit(2); }
+    if (err instanceof UnknownOptionError || err instanceof InvalidOptionValueError) { console.error(err.message); process.exit(2); }
     throw err;
   }
 

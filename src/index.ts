@@ -66,6 +66,7 @@ export {
 } from "./groundloop.js";
 export { planTree, plans, DEFAULT_MAX_NODES, type FollowOptions, type PlanNode, type NotFollowedRef } from "./follow.js";
 export { verifyManifestText, resolveLocation, type SignatureResult, type SignatureStatus, type VerifyOptions } from "./verify.js";
+export { signatureRequirementError, parseSignatureRequirement, strictestSignatureRequirement, SIGNATURE_REQUIREMENTS, type SignatureRequirement } from "./signature-requirement.js";
 export {
   toEntry,
   verifyEntry,

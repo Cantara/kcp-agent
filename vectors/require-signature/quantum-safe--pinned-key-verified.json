@@ -1,0 +1,13 @@
+{
+  "name": "quantum-safe--pinned-key-verified",
+  "description": "--require-signature=quantum-safe on a pinned Ed25519 key that verifies — pinning alone is not quantum safety",
+  "requirement": "quantum-safe",
+  "verifyVector": "pinned-key-verified",
+  "signature": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (pinned key)"
+  },
+  "expect": {
+    "error": "quantum-safe signature required but the manifest verified with EdDSA, which is not quantum-safe: ed25519 signature verified (pinned key)"
+  }
+}

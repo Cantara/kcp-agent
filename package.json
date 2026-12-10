@@ -27,6 +27,7 @@
     "gen:vectors": "node scripts/gen-vectors.mjs",
     "gen:rust-fixtures": "node scripts/gen-rust-fixtures.mjs",
     "gen:verify-vectors": "node scripts/gen-verify-vectors.mjs",
+    "gen:require-signature-vectors": "node scripts/gen-require-signature-vectors.mjs",
     "gen:selftest-constants": "node scripts/gen-selftest-constants.mjs",
     "sync:signature-corpus": "node scripts/sync-signature-corpus.mjs --check",
     "wasm:parity": "node scripts/wasm-parity.mjs",

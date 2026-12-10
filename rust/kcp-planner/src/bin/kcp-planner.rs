@@ -9,10 +9,11 @@ use kcp_planner::{
 };
 use kcp_planner::planner::{BudgetInput, CapabilitiesInput};
 use kcp_planner::validate::load_local_manifest_text;
+use kcp_planner::SignatureRequirement;
 use sha2::{Digest, Sha256};
 use std::process::exit;
 
-const USAGE: &str = "Usage:\n  kcp-planner plan     \"<task>\" --manifest <path|dir|url> [options] [--trace] [--follow]\n  kcp-planner validate <path|dir|url> [--json]\n  kcp-planner diff     <a.json> <b.json> [--json]\n  kcp-planner replay   <plan.json> [--json]\n  kcp-planner mcp\n\nNetwork options: --follow --max-depth N --max-nodes N --no-verify\n  --require-signature --trust-key <path|url|inline> --allow-private-hosts\n\nRun `kcp-planner plan --help` for options.";
+const USAGE: &str = "Usage:\n  kcp-planner plan     \"<task>\" --manifest <path|dir|url> [options] [--trace] [--follow]\n  kcp-planner validate <path|dir|url> [--json]\n  kcp-planner diff     <a.json> <b.json> [--json]\n  kcp-planner replay   <plan.json> [--json]\n  kcp-planner mcp\n\nNetwork options: --follow --max-depth N --max-nodes N --no-verify\n  --require-signature[=any|quantum-safe] --trust-key <path|url|inline> --allow-private-hosts\n  (=quantum-safe: pair with --trust-key <hybrid key>; without a pinned key it checks\n  integrity against the key the signature itself supplies)\n\nRun `kcp-planner plan --help` for options.";
 
 struct Args {
     command: String,
@@ -36,7 +37,9 @@ struct Args {
     max_depth: Option<usize>,
     max_nodes: Option<usize>,
     no_verify: bool,
-    require_signature: bool,
+    /// `--require-signature` (bare = `Any`) or `--require-signature=<level>`;
+    /// repeated flags keep the strictest level.
+    require_signature: Option<SignatureRequirement>,
     trust_key: Option<String>,
     allow_private: bool,
 }
@@ -49,7 +52,7 @@ fn parse_args(argv: &[String]) -> Args {
         role: None, methods: None, credentials: None, attest: None,
         budget: None, currency: None, context_budget: None, json: false, trace: false,
         follow: false, max_depth: None, max_nodes: None, no_verify: false,
-        require_signature: false, trust_key: None, allow_private: false,
+        require_signature: None, trust_key: None, allow_private: false,
     };
     let rest = &argv[argv.len().min(1)..];
     let list = |s: &str| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect::<Vec<_>>();
@@ -79,7 +82,30 @@ fn parse_args(argv: &[String]) -> Args {
             "--max-depth" => a.max_depth = next().parse().ok(),
             "--max-nodes" => a.max_nodes = next().parse().ok(),
             "--no-verify" => a.no_verify = true,
-            "--require-signature" => a.require_signature = true,
+            // Repeating the flag keeps the strictest level seen (`max`): a wrapper or
+            // alias that appends the bare flag must not weaken an explicit `=quantum-safe`.
+            "--require-signature" => {
+                // `--require-signature quantum-safe` (space, not `=`) would be the bare
+                // flag plus a task word: exit 0 with the WEAKER requirement. Refuse it.
+                // (`any` after the bare flag stays a task word — same requirement either way.)
+                if rest.get(i + 1).map(String::as_str) == Some("quantum-safe") {
+                    eprintln!("Invalid option: --require-signature quantum-safe (the level is attached with '=': use --require-signature=quantum-safe)");
+                    exit(2);
+                }
+                a.require_signature = a.require_signature.max(Some(SignatureRequirement::Any));
+            }
+            // The level is attached with `=` only: a space-separated value would be
+            // ambiguous with the positional task, so the bare flag keeps its meaning.
+            other if other.starts_with("--require-signature=") => {
+                match SignatureRequirement::parse(&other["--require-signature=".len()..]) {
+                    Some(level) => a.require_signature = a.require_signature.max(Some(level)),
+                    None => {
+                        let levels: Vec<&str> = SignatureRequirement::ALL.iter().map(|r| r.as_str()).collect();
+                        eprintln!("Invalid option: {} (expected one of: {})", other, levels.join(", "));
+                        exit(2);
+                    }
+                }
+            }
             "--trust-key" => a.trust_key = Some(next()),
             "--allow-private-hosts" => a.allow_private = true,
             "--help" | "-h" => {}
@@ -189,6 +215,24 @@ fn cmd_plan(a: &Args) {
     };
     let options = build_options(a);
 
+    // The CLI verifies the manifest signature by default and attaches the result
+    // to the plan (mirrors the TS reference); the pure planner stays signature-free.
+    // `--trust-key`/`--require-signature` must be enforced here exactly as the
+    // `--follow` path enforces them (see `follow::Walk::visit`): a signature that
+    // doesn't check out against a pinned key is always fatal, and
+    // `--require-signature` additionally demands a `verified` status outright.
+    // This runs BEFORE the `--trace` branch, as in the TS reference (which walks
+    // the tree first): `--trace` must not be a way around the requirement.
+    let sig = verify_manifest_text_trusted(&text, manifest.signing.as_ref(), Some(&source), a.trust_key.as_deref());
+    if sig.status == "invalid" {
+        eprintln!("kcp-planner: {}: signature invalid: {}", source, sig.detail);
+        exit(1);
+    }
+    if let Some(unmet) = a.require_signature.and_then(|r| r.error(&sig)) {
+        eprintln!("kcp-planner: {}: {}", source, unmet);
+        exit(1);
+    }
+
     // --trace: the gate cascade for every unit, re-derived from the manifest.
     if a.trace {
         let t = trace(&manifest, &task, &options);
@@ -205,21 +249,6 @@ fn cmd_plan(a: &Args) {
     }
 
     let p = plan(&manifest, &task, &options);
-    // The CLI verifies the manifest signature by default and attaches the result
-    // to the plan (mirrors the TS reference); the pure planner stays signature-free.
-    // `--trust-key`/`--require-signature` must be enforced here exactly as the
-    // `--follow` path enforces them (see `follow::Walk::visit`): a signature that
-    // doesn't check out against a pinned key is always fatal, and
-    // `--require-signature` additionally demands a `verified` status outright.
-    let sig = verify_manifest_text_trusted(&text, manifest.signing.as_ref(), Some(&source), a.trust_key.as_deref());
-    if sig.status == "invalid" {
-        eprintln!("kcp-planner: {}: signature invalid: {}", source, sig.detail);
-        exit(1);
-    }
-    if a.require_signature && sig.status != "verified" {
-        eprintln!("kcp-planner: {}: signature required but {}: {}", source, sig.status, sig.detail);
-        exit(1);
-    }
     if a.json {
         let v = versioned(plan_to_json(&p, &manifest, &options, &source, &sha256, &sig), "plan");
         println!("{}", serde_json::to_string_pretty(&v).unwrap());

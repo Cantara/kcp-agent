@@ -1,0 +1,13 @@
+{
+  "name": "any--pinned-key-verified",
+  "description": "--require-signature=any on a pinned Ed25519 key that verifies — pinning alone is not quantum safety",
+  "requirement": "any",
+  "verifyVector": "pinned-key-verified",
+  "signature": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (pinned key)"
+  },
+  "expect": {
+    "error": null
+  }
+}

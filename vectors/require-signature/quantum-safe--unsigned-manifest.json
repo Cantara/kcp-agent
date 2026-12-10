@@ -1,0 +1,12 @@
+{
+  "name": "quantum-safe--unsigned-manifest",
+  "description": "--require-signature=quantum-safe on a manifest that declares no signature",
+  "requirement": "quantum-safe",
+  "signature": {
+    "status": "unsigned",
+    "detail": "manifest declares no signature"
+  },
+  "expect": {
+    "error": "quantum-safe signature required but unsigned: manifest declares no signature"
+  }
+}

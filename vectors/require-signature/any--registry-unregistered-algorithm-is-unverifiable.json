@@ -1,0 +1,14 @@
+{
+  "name": "any--registry-unregistered-algorithm-is-unverifiable",
+  "description": "--require-signature=any on an envelope naming an algorithm this registry does not know",
+  "requirement": "any",
+  "verifyVector": "registry-unregistered-algorithm-is-unverifiable",
+  "signature": {
+    "status": "unverifiable",
+    "detail": "unsupported signature algorithm 'rsa-9999'",
+    "keyId": "top-key"
+  },
+  "expect": {
+    "error": "signature required but unverifiable: unsupported signature algorithm 'rsa-9999'"
+  }
+}

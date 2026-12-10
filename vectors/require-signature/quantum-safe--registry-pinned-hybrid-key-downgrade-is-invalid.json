@@ -1,0 +1,14 @@
+{
+  "name": "quantum-safe--registry-pinned-hybrid-key-downgrade-is-invalid",
+  "description": "--require-signature=quantum-safe on a pinned hybrid key whose signature was stripped (downgrade attempt)",
+  "requirement": "quantum-safe",
+  "verifyVector": "registry-pinned-hybrid-key-downgrade-is-invalid",
+  "signature": {
+    "status": "invalid",
+    "detail": "pinned ML-DSA-65-Ed25519 key does not match any signature in the envelope",
+    "keyId": "top-key"
+  },
+  "expect": {
+    "error": "quantum-safe signature required but invalid: pinned ML-DSA-65-Ed25519 key does not match any signature in the envelope"
+  }
+}

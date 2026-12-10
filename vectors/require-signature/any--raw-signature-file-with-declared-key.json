@@ -1,0 +1,14 @@
+{
+  "name": "any--raw-signature-file-with-declared-key",
+  "description": "--require-signature=any on a raw (non-envelope) Ed25519 signature that verifies against the manifest-declared key",
+  "requirement": "any",
+  "verifyVector": "raw-signature-file-with-declared-key",
+  "signature": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (declared key)",
+    "keyId": "raw-sig-key"
+  },
+  "expect": {
+    "error": null
+  }
+}

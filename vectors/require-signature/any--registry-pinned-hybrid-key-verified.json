@@ -1,0 +1,26 @@
+{
+  "name": "any--registry-pinned-hybrid-key-verified",
+  "description": "--require-signature=any on a dual-signed manifest read WITH the hybrid key pinned: the hybrid signature determines the result",
+  "requirement": "any",
+  "verifyVector": "registry-pinned-hybrid-key-verified",
+  "signature": {
+    "status": "verified",
+    "detail": "ML-DSA-65-Ed25519 signature verified (pinned key)",
+    "keyId": "hybrid-key",
+    "algorithm": "ML-DSA-65-Ed25519",
+    "quantumSafe": true
+  },
+  "expect": {
+    "error": null
+  },
+  "expect_if_unsupported": {
+    "ML-DSA-65-Ed25519": {
+      "signature": {
+        "status": "unverifiable",
+        "detail": "signature algorithm 'ML-DSA-65-Ed25519' is not implemented in this runtime",
+        "keyId": "hybrid-key"
+      },
+      "error": "signature required but unverifiable: signature algorithm 'ML-DSA-65-Ed25519' is not implemented in this runtime"
+    }
+  }
+}
