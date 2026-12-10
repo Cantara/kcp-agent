@@ -161,6 +161,118 @@ size and time. No external HTTP dependency — `java.net.http.HttpClient`.
 bytes, fail-closed: a present-but-wrong signature is always `invalid`; a signature that
 can't be fetched is `unverifiable`, never silently downgraded to `unsigned`.
 
+**Two known, deliberate differences from the TypeScript reference, one of them
+Node-version-dependent.** There are fourteen byte encodings of the eight
+small-order points on the Ed25519 curve. The JDK decodes public keys exactly
+as RFC 8032 §5.1.3 requires, and so refuses six of the fourteen as
+non-canonical: the four with `y >= p` (`y = p` and `y = p + 1`, with or
+without the sign bit) and the two with `x = 0` and the sign bit set (`y = 1`
+and `y = p - 1`). The other eight are canonical and decode fine, and a forged
+(R small-order, S = 0) signature under any of them verifies under the JDK's
+Ed25519, because the JDK applies no small-order-point check — on any Node
+version, since it never asks Node anything. Rust's `ed25519-dalek` (non-strict
+`verify`) applies no such check either, so it accepts all fourteen, a fixed
+fact independent of Node.
+
+What the TypeScript reference does with these fourteen depends on which Node
+version built it:
+
+- **Node < 24.19.0** applied no small-order check (OpenSSL's older EdDSA
+  verification), so it accepted all fourteen — same as Rust, and same as Java
+  for the eight canonical ones. The ORIGINAL version of this section (before
+  this PR's final round) described exactly that Node, and so described a
+  single six-key difference: Java rejects those six, the reference accepts
+  all fourteen.
+- **Node >= 24.19.0** ([nodejs/node#64026](https://github.com/nodejs/node/pull/64026),
+  "crypto: reject small-order EdDSA points during verify", merged for Node
+  v26.5.0 and backported to the v24.x LTS line) rejects ALL FOURTEEN at
+  decode/validation time, canonical or not — a broader rule than RFC 8032
+  §5.1.3's, independent of it. CI's `java-conformance` job's `actions/setup-node`
+  step pins `node-version: 24`, which resolves to a current 24.x patch — every
+  such patch released since mid-2026 is >= 24.19.0, so **the committed fixture
+  is generated and live-replayed against the NEW behavior**, not the old one.
+  This was found the hard way: the fixture committed earlier in this PR's
+  review was generated on a developer machine running Node 24.14.1 (< 24.19.0)
+  and recorded the OLD answer; CI's `actions/setup-node` installed 24.22.3 and
+  the live-replay test (added specifically to catch exactly this kind of
+  staleness) correctly flagged the mismatch. The fixture and this section were
+  both corrected to the Node version CI actually runs.
+
+So, on the Node version this fixture is pinned to, the picture is:
+
+- The six non-canonical encodings: Java and the reference now **agree** —
+  both `invalid`, byte for byte. The original difference has converged.
+- The other eight canonical small-order encodings: a **new, opposite**
+  difference. Java still reports `verified`; the reference now reports
+  `invalid`. Java is now the lenient side here, not the reference — the
+  reverse of the six-key case.
+
+Neither is "fixed" toward the other on purpose. For the six: Java's outcome is
+the fail-closed one, the affected encodings are never produced by a key
+generator, each encodes a small-order point under which anyone can forge a
+"valid" signature for any message, and there is no leniency switch on the JDK
+primitive, so matching a lenient reference would mean replacing the JDK's
+Ed25519 with hand-written curve arithmetic whose only job is to accept what
+RFC 8032 says must be rejected. For the eight: closing the JDK's small-order
+gap the way Node's own crypto now does is a real, separate question — it is
+an actual weakness in the JDK's Ed25519 primitive relative to a current Node
++ OpenSSL — but it does not depend on matching any particular reference, and
+this fix does not attempt it; it only corrects the test suite and this
+section to state the current picture accurately.
+`TypeScriptDifferentialTest` pins both differences to exactly those
+encodings, and holds everything else — including the end-of-file newline
+tolerance — to the reference's actual output.
+
+### The differential test
+
+`TypeScriptDifferentialTest` compares this verifier with what the TypeScript reference
+actually returns, case by case, from a committed fixture
+(`src/test/resources/drift/ts-differential.json`) that the built reference itself
+produced through `src/test/drift/ts-differential.mjs`. Four things about it are worth
+knowing before they surprise you:
+
+- **It reads `src/verify.ts`, so a TypeScript-only change can fail the Java build.**
+  The reference's end-of-file normalization is an inline expression, not an exported
+  function, so the generator carries a copy of it — and the test fails when
+  `src/verify.ts` no longer contains that exact expression at exactly two call sites
+  (LEGACY and REGISTRY). Reformatting it, renaming the variable, or adding a third call
+  site all trip it. That is deliberate: it is the only thing that stops the copy, and
+  with it the Java port, from going stale silently. The failure message says what to
+  update.
+- **Regenerating the fixture** needs the built reference and Node >= 24.8 (ML-DSA), from
+  the repository root:
+
+  ```sh
+  npm run build
+  node java/kcp-planner/src/test/drift/ts-differential.mjs generate . \
+    java/kcp-planner/src/test/resources/drift/ts-differential.json
+  ```
+
+  The keys are fixed test-only constants and existing ML-DSA signatures are reused
+  (ML-DSA signing is randomized), so regenerating with nothing changed leaves the file
+  byte-identical, and a real change shows up as a reviewable diff.
+- **Regenerate with the SAME Node version CI runs, or the fixture will record the
+  wrong answer for the degenerate-key cases** (see "Two known, deliberate
+  differences" above). CI's `java-conformance` job pins `actions/setup-node`'s
+  `node-version: 24`, which resolves to whatever current Node 24.x patch exists at
+  the time the job runs — check the job log ("Found in cache @
+  .../node/<version>/...") for the exact patch, and match it locally (`fnm install
+  <version> && fnm use <version>`, or the equivalent with `nvm`) before running
+  `generate`. Generating with an older Node — e.g. a long-lived local install from
+  before 24.19.0 — silently produces a fixture that is internally consistent but
+  does not match what CI's live-replay test will see, which is exactly how this
+  fixture went stale once already.
+- **The live runs.** Two tests spawn `node`: one compares the normalization on a few
+  thousand random inputs, the other replays every fixture case through `dist/verify.js`
+  to prove the fixture is still what the reference returns today. Locally they are
+  skipped when there is no `node`, no Node >= 24.8, no `dist/`, or a `dist/` older than
+  `src/` (run `npm run build`). CI's `java-conformance` job builds the reference first
+  and sets `KCP_REQUIRE_LIVE_REFERENCE=true`, which turns each of those skips into a
+  failure.
+
+The end-of-file rule itself is also in the shared corpus (`vectors/verify/trailing-*`),
+so the Rust port and any future port are held to it as well.
+
 `FederationWalker` walks a federated manifest tree — planning the root, then following
 each selected, un-credential-gated sub-manifest through the same guard — and propagates
 the spend committed upstream so the money budget is enforced tree-wide.

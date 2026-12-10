@@ -143,6 +143,20 @@ public final class SignatureRegistry {
      */
     private static final String HYBRID_CONSTRUCTION = "rfc10073-mldsa-ed25519";
 
+    /**
+     * RFC 8032 Ed25519, pure mode, through the JDK. {@code initVerify} is where
+     * the JDK decodes the point, and it throws {@link
+     * java.security.InvalidKeyException} for a non-canonical encoding (RFC
+     * 8032 §5.1.3: {@code y >= p}, or {@code x = 0} with the sign bit set) —
+     * caught below, so such a key simply does not verify. On a current Node
+     * (>= 24.19.0), the reference now rejects those same six too, for an
+     * unrelated reason; it ALSO rejects the eight OTHER, canonical small-order
+     * encodings that this JDK call does still accept — the JDK applies no
+     * small-order-point check at all, on any Node version, because it never
+     * asks Node anything. See {@link ManifestVerifier}'s class doc for both
+     * differences, which direction each now runs, and why they are
+     * deliberate.
+     */
     private static boolean verifyEd25519Pure(PublicKey key, byte[] signature, byte[] message) {
         try {
             Signature verifier = Signature.getInstance("Ed25519");

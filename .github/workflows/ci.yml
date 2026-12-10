@@ -86,7 +86,20 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java }}
           cache: maven
+      # TypeScriptDifferentialTest holds the Java verifier to the TypeScript
+      # reference's actual output. Its committed fixture gates on its own, but
+      # only a live replay through the built reference proves the fixture is
+      # not stale — so build the reference here (Node >= 24.8 for ML-DSA) and
+      # make "the live reference could not be run" a failure, not a skip.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
       - run: mvn -B -f java/pom.xml clean verify
+        env:
+          KCP_REQUIRE_LIVE_REFERENCE: "true"
 
   # The browser WASM module must plan byte-identically to the native CLI — the
   # same Rust core, whether it targets a 0.8 MB binary or a 445 KB WASM module.

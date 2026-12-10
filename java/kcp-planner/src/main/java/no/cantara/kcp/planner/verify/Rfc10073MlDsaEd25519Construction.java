@@ -207,7 +207,19 @@ final class Rfc10073MlDsaEd25519Construction {
      *  context, over the composite's 32-byte raw component key (wrapped in
      *  the same SPKI prefix the {@code EdDSA} row uses — the same RFC 8032 key
      *  encoding). Pure JDK; present even with Bouncy Castle absent, but still
-     *  guarded the same way for uniformity and defense in depth. */
+     *  guarded the same way for uniformity and defense in depth.
+     *
+     *  <p>The same JDK primitive as the {@code EdDSA} row, with the same
+     *  strict RFC 8032 §5.1.3 point decoding: a component key with {@code y >=
+     *  p}, or {@code x = 0} with the sign bit set, makes {@code initVerify}
+     *  throw, which is a failed component here. On a current Node (>=
+     *  24.19.0) the reference now rejects those same encodings too, for an
+     *  unrelated reason, and ALSO rejects the eight other, canonical
+     *  small-order encodings that this JDK call still accepts, since the JDK
+     *  implements no small-order-point check — two deliberate, documented
+     *  differences, now running in opposite directions (see {@code
+     *  ManifestVerifier}'s class doc), identical to the ones in plain EdDSA
+     *  verification.</p> */
     private static boolean verifyEd25519Component(byte[] ed25519PublicKey, byte[] messageRepresentative, byte[] ed25519Signature) {
         try {
             byte[] spki = concat(ED25519_SPKI_PREFIX, ed25519PublicKey);

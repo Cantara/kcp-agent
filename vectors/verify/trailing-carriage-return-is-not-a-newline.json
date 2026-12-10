@@ -1,0 +1,19 @@
+{
+  "name": "trailing-carriage-return-is-not-a-newline",
+  "description": "only U+000A is stripped by the end-of-file retry: text ending in a lone carriage return gets one newline appended after it, so it verifies against a signature made over the CRLF-terminated text (and a port whose regex treats \\r as a line terminator would not)",
+  "text": "project: signed\nversion: 1.0.0\nunits: []\r",
+  "material": {
+    "rawSignature": "{\"algorithm\":\"EdDSA\",\"public_key\":\"MCowBQYDK2VwAyEAaZcm6vo91wF7U4+sAdS+1uQu0Vxz/ZV2RuJOFOa/6e0=\",\"signature\":\"2/nhUsUcJLmzpThZ/e4lrCZrmR9KJeEFLd8X2OFR70xGf3MLBcdyQe5nDCMC6j+5yUoCjbxNjZ70cZf1v1oQAA==\"}",
+    "declaredKey": null,
+    "pinnedKey": null,
+    "manifestKeyId": null,
+    "schemeHint": "ed25519"
+  },
+  "expect": {
+    "status": "verified",
+    "detail": "ed25519 signature verified (envelope key)",
+    "warnings": [
+      "RFC-0032 §3.3 rule 6: key_id is absent, not a string, or empty — will be rejected as malformed starting a future kcp-agent version (target not yet decided)"
+    ]
+  }
+}
