@@ -89,6 +89,36 @@ import org.snakeyaml.engine.v2.api.LoadSettings;
  * <p>Verification is fail-closed throughout: a signature that is present but
  * wrong is always {@link SignatureResult#INVALID}; a signature that cannot be
  * fetched is {@link SignatureResult#UNVERIFIABLE} and left to policy.</p>
+ *
+ * <p><b>Known, deliberate difference from the reference: non-canonical
+ * Ed25519 public keys.</b> Every Ed25519 verification in this module — LEGACY,
+ * REGISTRY {@code EdDSA}, and the Ed25519 half of the hybrid — goes through the
+ * JDK's {@code Ed25519} {@link java.security.Signature}, which decodes the
+ * public key as RFC 8032 §5.1.3 requires: "if the resulting value is &gt;= p,
+ * decoding fails" and "if x = 0, and x_0 = 1, decoding fails". The reference
+ * (OpenSSL through {@code node:crypto}) and the Rust port ({@code
+ * ed25519-dalek}'s non-strict {@code verify}) skip both checks. So a signature
+ * under a key with {@code y >= p}, or with {@code x = 0} and the sign bit set,
+ * is {@link SignatureResult#INVALID} here ("signature does not match manifest
+ * bytes") where the other two ports can report it verified. Among the fourteen
+ * encodings of the eight small-order points that is six: {@code y = p} and
+ * {@code y = p + 1} with either sign bit, and {@code y = 1} and {@code y = p -
+ * 1} with the sign bit set. The other eight are canonical and accepted by all
+ * three ports alike.</p>
+ *
+ * <p>This is left as a difference on purpose rather than moved toward the
+ * reference. Java's outcome is the fail-closed one; the affected encodings are
+ * never produced by a key generator, and the six above each encode a
+ * small-order point, under which a "valid" signature can be made by anyone for
+ * any message; and there is no leniency switch on the JDK primitive (Bouncy
+ * Castle's Ed25519 is stricter still, and is optional here), so matching the
+ * reference would mean replacing the JDK's Ed25519 with hand-written curve
+ * arithmetic that exists only to accept what RFC 8032 says must fail to
+ * decode. Re-encoding the key canonically before verification would not give
+ * parity either: the key bytes are hashed into the signature equation, so a
+ * re-encoded key verifies a different set of signatures than the reference
+ * does. {@code TypeScriptDifferentialTest} pins the difference to exactly
+ * those encodings, against the reference's actual output.</p>
  */
 public final class ManifestVerifier {
 
@@ -182,6 +212,41 @@ public final class ManifestVerifier {
             return verifyRegistryProfile(text, rawSig, material, implemented);
         }
         return verifyLegacyProfile(text, rawSig, material, implemented);
+    }
+
+    /**
+     * The end-of-file normalization both profiles retry verification with:
+     * every trailing {@code U+000A} removed, then exactly one appended — the
+     * TypeScript reference's {@code text.replace(/\n*$/, "\n")} (a single,
+     * non-global replace anchored at the very end of the text) and the Rust
+     * port's {@code format!("{}\n", text.trim_end_matches('\n'))}.
+     *
+     * <p>Deliberately NOT a regular expression. The obvious transliteration,
+     * {@code text.replaceAll("\\n*$", "\n")}, is a different function in Java,
+     * for two independent reasons:</p>
+     * <ul>
+     *   <li>{@code replaceAll} is global: after replacing a non-empty run of
+     *       trailing newlines it matches the empty string left at the end and
+     *       replaces that too, so {@code "a\n"} became {@code "a\n\n"} and
+     *       {@code "a\n\n\n"} became {@code "a\n\n"};</li>
+     *   <li>without {@code MULTILINE}, Java's {@code $} also matches just
+     *       before a final line terminator, and Java counts six of those
+     *       ({@code \n}, {@code \r\n}, {@code \r}, U+0085, U+2028, U+2029),
+     *       so {@code "a\r\n"} became {@code "a\n\r\n\n"}. JavaScript's
+     *       {@code $} without the {@code m} flag matches only at the very
+     *       end.</li>
+     * </ul>
+     * <p>Only {@code U+000A} is ever touched: a trailing {@code \r}, blank,
+     * tab or Unicode line separator is content the signature covers.
+     * {@code TypeScriptDifferentialTest} holds this to the reference's actual
+     * output.</p>
+     */
+    static String normalizeTrailingNewlines(String text) {
+        int end = text.length();
+        while (end > 0 && text.charAt(end - 1) == '\n') {
+            end--;
+        }
+        return text.substring(0, end) + "\n";
     }
 
     // --- LEGACY profile (design-v1.md §1.2): exactly today's behavior, frozen ---
@@ -287,7 +352,7 @@ public final class ManifestVerifier {
         if (SignatureRegistry.isRowImplemented(eddsaRow, implemented)) {
             // Verify the exact bytes; retry with a single trailing newline normalized,
             // which survives editor/git end-of-file differences without weakening the check.
-            for (String candidate : new String[] {text, text.replaceAll("\\n*$", "\n")}) {
+            for (String candidate : new String[] {text, normalizeTrailingNewlines(text)}) {
                 if (construction.verify(key, sigBytes, candidate.getBytes(StandardCharsets.UTF_8))) {
                     // Grace period (design-v1.md "grace period" decision): the
                     // cryptographic signature verifies, so status/detail are
@@ -361,7 +426,7 @@ public final class ManifestVerifier {
         // kept for REGISTRY exactly as LEGACY already has it.
         byte[][] messages = new byte[][] {
             text.getBytes(StandardCharsets.UTF_8),
-            text.replaceAll("\\n*$", "\n").getBytes(StandardCharsets.UTF_8),
+            normalizeTrailingNewlines(text).getBytes(StandardCharsets.UTF_8),
         };
 
         // The top-level candidate: never skipped, already confirmed registered and implemented above.

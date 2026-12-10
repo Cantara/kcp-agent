@@ -161,6 +161,23 @@ size and time. No external HTTP dependency — `java.net.http.HttpClient`.
 bytes, fail-closed: a present-but-wrong signature is always `invalid`; a signature that
 can't be fetched is `unverifiable`, never silently downgraded to `unsigned`.
 
+**One known, deliberate difference from the TypeScript reference and the Rust port.**
+The JDK's Ed25519 decodes public keys exactly as RFC 8032 §5.1.3 requires, and so
+refuses six encodings that OpenSSL (Node) and `ed25519-dalek`'s non-strict `verify`
+accept: the four with `y >= p` (`y = p` and `y = p + 1`, with or without the sign bit)
+and the two with `x = 0` and the sign bit set (`y = 1` and `y = p - 1`). A signature
+under one of those keys is `invalid` here and can be `verified` there — in every
+profile, plain EdDSA included, and in the Ed25519 half of the `ML-DSA-65-Ed25519`
+hybrid. This is fail-closed and is not "fixed" toward the reference on purpose: every
+one of the six encodes a small-order point (so anyone can produce a signature that
+verifies under it, for any message), no key generator ever emits them, and accepting
+them would mean replacing the JDK's Ed25519 with hand-written curve arithmetic whose
+only job is to accept what RFC 8032 says must be rejected. The eight canonical
+small-order encodings are accepted by all three ports alike.
+`TypeScriptDifferentialTest` pins the difference to exactly those six encodings, and
+holds everything else — including the end-of-file newline tolerance — to the
+reference's actual output.
+
 `FederationWalker` walks a federated manifest tree — planning the root, then following
 each selected, un-credential-gated sub-manifest through the same guard — and propagates
 the spend committed upstream so the money budget is enforced tree-wide.
