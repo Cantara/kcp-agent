@@ -29,6 +29,23 @@
 //       has no signature for yet gets a fresh one. Delete the fixture first to
 //       force all-new ML-DSA signatures.
 //
+//       The degenerate-key cases search for a forged (R, S=0) signature this
+//       Node's `verify()` accepts under each small-order public key (see
+//       below). On Node >= 24.19.0 (nodejs/node#64026, "reject small-order
+//       EdDSA points during verify", backported to the v24.x LTS line) no such
+//       signature exists any more — Node now rejects every one of these
+//       fourteen encodings at decode/validation time, before the search's
+//       message-dependent arithmetic is even reached — so the search always
+//       exhausts there. That is recorded as a fact, not an error: the
+//       generator falls back to one fixed candidate and asks the reference
+//       what it actually returns, the same as it would for a signature the
+//       search did find. The fixture must be regenerated with whatever Node
+//       version the consuming test run will replay against (CI's
+//       `java-conformance` job pins an exact Node 24 patch via
+//       `actions/setup-node`; match it locally with `fnm`/`nvm` before
+//       regenerating, or the live replay test will flag the committed fixture
+//       as stale even though nothing is actually wrong).
+//
 // The fixture is consumed by TypeScriptDifferentialTest (same module).
 
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
@@ -368,7 +385,20 @@ if (mode === "normalize") {
             }
           }
         }
-        if (!found) throw new Error(`no signature the reference primitive accepts was found for ${keyName}`);
+        // Node >= 24.19.0 (nodejs/node#64026, backported to the v24.x LTS line)
+        // rejects every small-order point — key or signature R — at decode/
+        // validation time, before the verification equation is ever evaluated.
+        // No message or R candidate can make `verify()` return true any more
+        // for ANY of these fourteen encodings, so the search above always
+        // exhausts on such a Node. That is itself the fact worth recording, not
+        // an error: fall back to a fixed, deterministic candidate and let
+        // `runReference` report the TRUTH — whatever this Node actually
+        // returns for it — exactly like every other case here. Never assume
+        // what the reference would say; always ask it.
+        if (!found) {
+          const text = `kcp_version: "0.6"\nproject: degenerate-key-probe\nversion: 1.0.0\nunits: []\n`;
+          found = { text, message: Buffer.from(text, "utf8"), edSig: Buffer.concat([smallOrderR[0], Buffer.alloc(32, 0)]) };
+        }
         const materialId = `degenerate/${profileName}/${keyName}`;
         materials[materialId] = profile.material(keyRaw, found.edSig, found.message);
         await addCase(materialId, "degenerate", found.text, materialId, { ed25519_public_key_hex: keyRaw.toString("hex") });

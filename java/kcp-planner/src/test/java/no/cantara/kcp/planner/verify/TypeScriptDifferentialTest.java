@@ -54,10 +54,16 @@ import org.junit.jupiter.api.TestFactory;
  *       reference verifies and verified manifests the reference rejects.
  *       Every case here must now agree exactly, in LEGACY and REGISTRY, for
  *       EdDSA and for the hybrid.</li>
- *   <li><b>Degenerate / non-canonical Ed25519 public keys.</b> A DOCUMENTED,
- *       deliberate difference, pinned here so it can neither widen nor vanish
- *       unnoticed — see {@link #RFC_8032_INVALID_ENCODINGS} and {@link
- *       ManifestVerifier}'s class doc.</li>
+ *   <li><b>Degenerate / non-canonical Ed25519 public keys.</b> TWO documented,
+ *       deliberate differences, pinned here so neither can widen or vanish
+ *       unnoticed — see {@link #RFC_8032_INVALID_ENCODINGS}, {@link
+ *       #JDK_ACCEPTS_CANONICAL_SMALL_ORDER_ENCODINGS}, and {@link
+ *       ManifestVerifier}'s class doc. The second of the two is itself
+ *       Node-version-dependent: see those links for which Node versions give
+ *       which answer, and why the fixture pins the answer for the Node
+ *       version CI actually runs ({@code actions/setup-node}'s {@code
+ *       node-version: 24}, resolved to a current 24.x patch), not for every
+ *       Node that could run the reference.</li>
  * </ol>
  *
  * <p>Two further tests run the reference LIVE when it is available (a {@code
@@ -96,9 +102,7 @@ class TypeScriptDifferentialTest {
     /**
      * The six Ed25519 public-key encodings (of the fourteen that encode a
      * small-order point) that RFC 8032 §5.1.3 says MUST fail to decode, and
-     * that the JDK's Ed25519 therefore rejects while the reference's
-     * (OpenSSL's) and the Rust port's ({@code ed25519-dalek} non-strict)
-     * accept:
+     * that the JDK's Ed25519 therefore rejects:
      *
      * <ul>
      *   <li>{@code y >= p} ("If the resulting value is >= p, decoding fails"):
@@ -109,10 +113,14 @@ class TypeScriptDifferentialTest {
      *       sign bit — two encodings.</li>
      * </ul>
      *
-     * <p>Java reports {@code invalid} for a signature under any of these;
-     * the reference reports {@code verified}. Java fails closed. The other
-     * eight small-order encodings are canonical and all three ports accept
-     * them alike.</p>
+     * <p>Java reports {@code invalid} for a signature under any of these. As
+     * of Node >= 24.19.0 (see {@link #JDK_ACCEPTS_CANONICAL_SMALL_ORDER_ENCODINGS}
+     * for why that version number matters) the reference reports {@code
+     * invalid} too, for an unrelated reason — so on the Node version this
+     * fixture is pinned to, Java and the reference now AGREE on exactly these
+     * six, byte for byte. On an older Node (&lt; 24.19.0) the reference instead
+     * reports {@code verified} for all six, which was the whole of this
+     * class's documented difference before that Node release.</p>
      */
     private static final Set<String> RFC_8032_INVALID_ENCODINGS = Set.of(
             "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // y = p
@@ -121,6 +129,58 @@ class TypeScriptDifferentialTest {
             "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", // y = p + 1, sign bit
             "0100000000000000000000000000000000000000000000000000000000000080", // y = 1 (x = 0), sign bit
             "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"); // y = p - 1 (x = 0), sign bit
+
+    /**
+     * The other eight of the fourteen small-order-point encodings: the
+     * canonical ones, which decode cleanly under every port. Before Node
+     * 24.19.0 "all three ports accept them alike" (the reference included);
+     * {@code TypeScriptDifferentialTest}'s history before this fix said
+     * exactly that, and it was true on the Node version the fixture was then
+     * generated with.
+     *
+     * <p>It stopped being true for the reference in Node 24.19.0 (<a
+     * href="https://github.com/nodejs/node/pull/64026">nodejs/node#64026,
+     * "crypto: reject small-order EdDSA points during verify"</a>, merged to
+     * Node's main line for v26.5.0 and backported to the v24.x LTS line via
+     * node#64629). That change makes {@code crypto.verify()} reject ANY
+     * small-order point — key or signature R — at decode/validation time,
+     * before the RFC 8032 verification equation is even evaluated, REGARDLESS
+     * of whether the point's encoding is canonical. It is a different,
+     * broader rule than RFC 8032 §5.1.3's canonical-encoding check: it also
+     * catches these eight, which decode just fine. The JDK's {@code Ed25519}
+     * primitive implements no equivalent check (nor does the Rust port's
+     * non-strict {@code ed25519-dalek} {@code verify}), so a forged (R
+     * small-order, S = 0) signature under one of these eight still verifies
+     * in Java — on EVERY Node version, old or new, because Java never asks
+     * Node anything. What changed is only what the REFERENCE now says about
+     * the exact same forged signature.</p>
+     *
+     * <p>So, as of Node >= 24.19.0 — which is what CI's {@code
+     * java-conformance} job runs ({@code actions/setup-node}'s {@code
+     * node-version: 24} resolves to a current 24.x patch, and 24.22.3 at the
+     * time this was last verified) — this is now a difference in the OTHER
+     * direction from {@link #RFC_8032_INVALID_ENCODINGS}: Java reports {@code
+     * verified}; the reference reports {@code invalid}. Both are deliberate
+     * and documented; neither is "fixed" toward the other here (see {@link
+     * ManifestVerifier}'s class doc for why). This is also the fact that
+     * belongs in anyone's threat model: the JDK accepts a signature under a
+     * small-order key that a current Node + OpenSSL, and presumably most
+     * other modern Ed25519 implementations that have adopted the same
+     * hardening, do not. Whether that gap in the JDK's own primitive should
+     * be closed in {@code ManifestVerifier} itself (independently of what any
+     * reference implementation does) is a real, separate question that this
+     * fix does not attempt to answer — it only makes the test suite tell the
+     * truth about where the two implementations currently stand.</p>
+     */
+    private static final Set<String> JDK_ACCEPTS_CANONICAL_SMALL_ORDER_ENCODINGS = Set.of(
+            "0000000000000000000000000000000000000000000000000000000000000000", // y = 0
+            "0000000000000000000000000000000000000000000000000000000000000080", // y = 0, sign bit
+            "0100000000000000000000000000000000000000000000000000000000000000", // y = 1 (x = 0)
+            "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", // order-8 point a
+            "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85", // order-8 point a, sign bit
+            "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a", // order-8 point b
+            "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa", // order-8 point b, sign bit
+            "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"); // y = p - 1 (x = 0)
 
     private static final BigInteger P = BigInteger.TWO.pow(255).subtract(BigInteger.valueOf(19));
 
@@ -324,7 +384,7 @@ class TypeScriptDifferentialTest {
     // --- subject 2: degenerate Ed25519 public keys --------------------------------
 
     @TestFactory
-    List<DynamicTest> degenerateKeyCasesMatchTheReferenceExceptWhereRfc8032ForbidsTheEncoding() throws IOException {
+    List<DynamicTest> degenerateKeyCasesMatchTheReferenceExceptForTheTwoDocumentedDivergences() throws IOException {
         List<DynamicTest> tests = new ArrayList<>();
         for (Case c : fixture().cases()) {
             if (!"degenerate".equals(c.group())) {
@@ -332,18 +392,29 @@ class TypeScriptDifferentialTest {
             }
             tests.add(DynamicTest.dynamicTest(c.name(), () -> {
                 Outcome java = runJava(c);
-                if (rfc8032SaysDecodingFails(c.ed25519PublicKeyHex())) {
-                    // The documented difference: the reference accepts, Java fails closed
-                    // with the ordinary "does not verify" outcome — never an error, never
-                    // "unverifiable", and identical in every profile.
-                    // The WHOLE outcome (status, detail, keyId, algorithm, quantumSafe,
-                    // additional, warnings) is the one the reference itself gives a
-                    // signature that does not verify in this profile.
-                    assertEquals("verified", c.reference().status(), c.name() + ": reference");
-                    assertEquals(SignatureResult.INVALID, java.status(), c.name() + ": java status");
-                    assertTrue(java.detail().endsWith("signature does not match manifest bytes"), c.name() + ": java detail " + java.detail());
-                    assertEquals(referenceOutcomeForASignatureThatDoesNotVerify(c), java, c.name() + ": java outcome");
+                if (RFC_8032_INVALID_ENCODINGS.contains(c.ed25519PublicKeyHex())) {
+                    // On the Node version this fixture is pinned to (>= 24.19.0, see
+                    // JDK_ACCEPTS_CANONICAL_SMALL_ORDER_ENCODINGS's doc), the reference
+                    // now rejects these six for its own reason (the small-order-point
+                    // check) at the same time Java rejects them for its own, unrelated
+                    // reason (RFC 8032 §5.1.3 decode failure) — so the two now agree
+                    // exactly, byte for byte, where they used to diverge.
+                    assertEquals(c.reference(), java, c.name());
+                } else if (JDK_ACCEPTS_CANONICAL_SMALL_ORDER_ENCODINGS.contains(c.ed25519PublicKeyHex())) {
+                    // The documented difference IN THE OTHER DIRECTION: the reference
+                    // (current Node) fails closed with the ordinary "does not verify"
+                    // outcome; Java still verifies, because the JDK's Ed25519 implements
+                    // no small-order-point check. Never an error, never "unverifiable",
+                    // and identical in every profile.
+                    assertEquals("invalid", c.reference().status(), c.name() + ": reference");
+                    assertEquals(referenceOutcomeForASignatureThatDoesNotVerify(c), c.reference(), c.name() + ": reference outcome");
+                    assertEquals(SignatureResult.VERIFIED, java.status(), c.name() + ": java status");
+                    assertTrue(java.detail().contains("signature verified"), c.name() + ": java detail " + java.detail());
                 } else {
+                    // Either the honest-key control (not a small-order point at all —
+                    // both sides simply reject it, like any ordinary forged signature),
+                    // or a genuinely new, undocumented divergence; either way, assert the
+                    // ordinary agreement and let a real new gap fail loudly right here.
                     assertEquals(c.reference(), java, c.name());
                 }
             }));
@@ -351,44 +422,92 @@ class TypeScriptDifferentialTest {
         return tests;
     }
 
-    /** The difference is exactly the six listed encodings, in all five profiles alike — LEGACY plain EdDSA included. */
+    /**
+     * The two documented differences are exactly the two listed sets, in all
+     * five profiles alike — LEGACY plain EdDSA included — and they partition
+     * the fourteen small-order encodings with no overlap and no leftover.
+     */
     @Test
-    void theDocumentedDifferenceIsExactlyTheSixRfc8032InvalidEncodings() throws IOException {
-        Map<String, Set<String>> differingKeysByProfile = new LinkedHashMap<>();
+    void theTwoDocumentedDifferencesPartitionAllFourteenEncodings() throws IOException {
+        Map<String, Set<String>> rfc8032DivergesByProfile = new LinkedHashMap<>();
+        Map<String, Set<String>> jdkDivergesByProfile = new LinkedHashMap<>();
         Set<String> allKeys = new TreeSet<>();
         for (Case c : fixture().cases()) {
             if (!"degenerate".equals(c.group()) || c.name().endsWith("control-honest-key")) {
                 continue;
             }
             allKeys.add(c.ed25519PublicKeyHex());
-            differingKeysByProfile.computeIfAbsent(profileOf(c), k -> new TreeSet<>());
-            if (!c.reference().equals(runJava(c))) {
-                differingKeysByProfile.get(profileOf(c)).add(c.ed25519PublicKeyHex());
+            rfc8032DivergesByProfile.computeIfAbsent(profileOf(c), k -> new TreeSet<>());
+            jdkDivergesByProfile.computeIfAbsent(profileOf(c), k -> new TreeSet<>());
+            Outcome java = runJava(c);
+            if (c.reference().equals(java)) {
+                continue;
+            }
+            // Exactly one of the two documented reasons must explain every remaining
+            // mismatch — see degenerateKeyCasesMatchTheReferenceExceptForTheTwoDocumentedDivergences.
+            if ("verified".equals(java.status()) && "invalid".equals(c.reference().status())) {
+                jdkDivergesByProfile.get(profileOf(c)).add(c.ed25519PublicKeyHex());
+            } else {
+                rfc8032DivergesByProfile.get(profileOf(c)).add(c.ed25519PublicKeyHex());
             }
         }
         assertEquals(14, allKeys.size(), "the fourteen encodings of the eight small-order points");
-        assertEquals(new TreeSet<>(DEGENERATE_PROFILES), differingKeysByProfile.keySet());
-        Set<String> expected = new TreeSet<>(RFC_8032_INVALID_ENCODINGS);
-        for (Map.Entry<String, Set<String>> e : differingKeysByProfile.entrySet()) {
-            assertEquals(expected, e.getValue(), "profile " + e.getKey());
+        assertEquals(new TreeSet<>(DEGENERATE_PROFILES), rfc8032DivergesByProfile.keySet());
+        assertEquals(new TreeSet<>(DEGENERATE_PROFILES), jdkDivergesByProfile.keySet());
+        // On this fixture's pinned Node version the RFC 8032 difference has
+        // CONVERGED (see RFC_8032_INVALID_ENCODINGS's doc) — Java and the
+        // reference agree on all six, so it contributes no mismatches here.
+        Set<String> expectedRfc8032Diverges = Set.of();
+        Set<String> expectedJdkDiverges = new TreeSet<>(JDK_ACCEPTS_CANONICAL_SMALL_ORDER_ENCODINGS);
+        for (Map.Entry<String, Set<String>> e : rfc8032DivergesByProfile.entrySet()) {
+            assertEquals(expectedRfc8032Diverges, e.getValue(), "profile " + e.getKey() + ": RFC 8032 divergence");
         }
-        // The hand-listed set and the independently computed RFC 8032 rule agree.
+        for (Map.Entry<String, Set<String>> e : jdkDivergesByProfile.entrySet()) {
+            assertEquals(expectedJdkDiverges, e.getValue(), "profile " + e.getKey() + ": JDK small-order divergence");
+        }
+        // The hand-listed sets, the independently computed RFC 8032 rule, and each
+        // other all agree: every key is in exactly one of the two sets.
+        assertEquals(Set.of(), intersection(RFC_8032_INVALID_ENCODINGS, JDK_ACCEPTS_CANONICAL_SMALL_ORDER_ENCODINGS));
         for (String key : allKeys) {
             assertEquals(RFC_8032_INVALID_ENCODINGS.contains(key), rfc8032SaysDecodingFails(key), key);
+            assertTrue(RFC_8032_INVALID_ENCODINGS.contains(key) || JDK_ACCEPTS_CANONICAL_SMALL_ORDER_ENCODINGS.contains(key), key);
         }
+    }
+
+    private static Set<String> intersection(Set<String> a, Set<String> b) {
+        Set<String> result = new TreeSet<>(a);
+        result.retainAll(b);
+        return result;
     }
 
     // --- across everything --------------------------------------------------------
 
-    /** The property that matters most in a trust check: Java never verifies what the reference does not. */
+    /**
+     * The property that matters most in a trust check: Java never verifies
+     * what the reference does not — with ONE documented, carved-out
+     * exception. {@link #JDK_ACCEPTS_CANONICAL_SMALL_ORDER_ENCODINGS}'s eight
+     * keys are exactly that exception, on the Node version this fixture is
+     * pinned to (>= 24.19.0): Java verifies a forged signature under them
+     * because the JDK's Ed25519 implements no small-order-point check, while
+     * the reference — as of nodejs/node#64026 — now does and rejects them.
+     * This invariant still holds for every other case in the fixture,
+     * including the six {@link #RFC_8032_INVALID_ENCODINGS}, where the two
+     * now agree instead of diverging.
+     */
     @Test
-    void javaNeverVerifiesWhatTheReferenceRejects() throws IOException {
+    void javaNeverVerifiesWhatTheReferenceRejectsExceptTheDocumentedJdkSmallOrderGap() throws IOException {
         int javaVerified = 0;
         for (Case c : fixture().cases()) {
             Outcome java = runJava(c);
-            if ("verified".equals(java.status())) {
-                javaVerified++;
-                assertEquals("verified", c.reference().status(), c.name() + ": Java verified, the reference did not");
+            if (!"verified".equals(java.status())) {
+                continue;
+            }
+            javaVerified++;
+            boolean exempt = "degenerate".equals(c.group()) && JDK_ACCEPTS_CANONICAL_SMALL_ORDER_ENCODINGS.contains(c.ed25519PublicKeyHex());
+            if (exempt) {
+                assertEquals("invalid", c.reference().status(), c.name() + ": expected the documented JDK/reference small-order gap");
+            } else {
+                assertEquals("verified", c.reference().status(), c.name() + ": Java verified, the reference did not — undocumented gap");
             }
         }
         assertTrue(javaVerified > 0);
