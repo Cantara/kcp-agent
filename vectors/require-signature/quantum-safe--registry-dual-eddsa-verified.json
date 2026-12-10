@@ -1,0 +1,23 @@
+{
+  "name": "quantum-safe--registry-dual-eddsa-verified",
+  "description": "--require-signature=quantum-safe on a REGISTRY-profile envelope carrying two EdDSA signatures (classical only)",
+  "requirement": "quantum-safe",
+  "verifyVector": "registry-dual-eddsa-verified",
+  "signature": {
+    "status": "verified",
+    "detail": "EdDSA signature verified (envelope key)",
+    "keyId": "top-key",
+    "algorithm": "EdDSA",
+    "quantumSafe": false,
+    "additional": [
+      {
+        "keyId": "additional-key",
+        "algorithm": "EdDSA",
+        "status": "verified"
+      }
+    ]
+  },
+  "expect": {
+    "error": "quantum-safe signature required but the manifest verified with EdDSA, which is not quantum-safe: EdDSA signature verified (envelope key)"
+  }
+}

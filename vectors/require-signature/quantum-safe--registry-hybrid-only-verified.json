@@ -1,0 +1,26 @@
+{
+  "name": "quantum-safe--registry-hybrid-only-verified",
+  "description": "--require-signature=quantum-safe on a top-level ML-DSA-65-Ed25519 signature that verifies on its envelope key",
+  "requirement": "quantum-safe",
+  "verifyVector": "registry-hybrid-only-verified",
+  "signature": {
+    "status": "verified",
+    "detail": "ML-DSA-65-Ed25519 signature verified (envelope key)",
+    "keyId": "hybrid-key",
+    "algorithm": "ML-DSA-65-Ed25519",
+    "quantumSafe": true
+  },
+  "expect": {
+    "error": null
+  },
+  "expect_if_unsupported": {
+    "ML-DSA-65-Ed25519": {
+      "signature": {
+        "status": "unverifiable",
+        "detail": "signature algorithm 'ML-DSA-65-Ed25519' is not implemented in this runtime",
+        "keyId": "hybrid-key"
+      },
+      "error": "quantum-safe signature required but unverifiable: signature algorithm 'ML-DSA-65-Ed25519' is not implemented in this runtime"
+    }
+  }
+}

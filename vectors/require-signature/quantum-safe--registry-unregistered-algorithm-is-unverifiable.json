@@ -1,0 +1,14 @@
+{
+  "name": "quantum-safe--registry-unregistered-algorithm-is-unverifiable",
+  "description": "--require-signature=quantum-safe on an envelope naming an algorithm this registry does not know",
+  "requirement": "quantum-safe",
+  "verifyVector": "registry-unregistered-algorithm-is-unverifiable",
+  "signature": {
+    "status": "unverifiable",
+    "detail": "unsupported signature algorithm 'rsa-9999'",
+    "keyId": "top-key"
+  },
+  "expect": {
+    "error": "quantum-safe signature required but unverifiable: unsupported signature algorithm 'rsa-9999'"
+  }
+}

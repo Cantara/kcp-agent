@@ -1,0 +1,13 @@
+{
+  "name": "verified--tampered-content-is-invalid",
+  "description": "--require-signature=verified on a signature that does not match the manifest bytes",
+  "requirement": "verified",
+  "verifyVector": "tampered-content-is-invalid",
+  "signature": {
+    "status": "invalid",
+    "detail": "ed25519 signature does not match manifest bytes"
+  },
+  "expect": {
+    "error": "signature required but invalid: ed25519 signature does not match manifest bytes"
+  }
+}

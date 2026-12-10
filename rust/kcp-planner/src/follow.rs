@@ -16,6 +16,7 @@ use crate::client::{is_url, load_manifest_text, normalize, resolve_local_manifes
 use crate::fetch::FetchGuard;
 use crate::model::parse_manifest;
 use crate::planner::{plan, AgentPlan, PlanOptions};
+use crate::signature_requirement::SignatureRequirement;
 use crate::verify::{verify_manifest_text_net, SignatureResult, VerifyOptions};
 
 /// Default ceiling on the total manifests fetched across a whole federated walk.
@@ -30,12 +31,30 @@ pub struct FollowOptions {
     pub max_nodes: Option<usize>,
     /// Skip signature verification entirely.
     pub no_verify: bool,
-    /// Fail-closed unless every fetched manifest has a *verified* signature.
+    /// Fail-closed unless every fetched manifest has a *verified* signature
+    /// (any algorithm). Unchanged by `require_quantum_safe`'s existence.
     pub require_signature: bool,
+    /// Fail-closed unless every fetched manifest has a verified signature whose
+    /// determining algorithm is quantum-safe (`--require-signature=quantum-safe`).
+    /// Strictly stricter than, and implies, `require_signature`.
+    pub require_quantum_safe: bool,
     /// Pinned public key (path/URL/inline) for verification.
     pub trusted_key: Option<String>,
     /// Guard applied to every remote fetch (manifests, signatures, keys).
     pub fetch_guard: FetchGuard,
+}
+
+impl FollowOptions {
+    /// The requirement the two `require_*` flags add up to, if any.
+    pub fn signature_requirement(&self) -> Option<SignatureRequirement> {
+        if self.require_quantum_safe {
+            Some(SignatureRequirement::QuantumSafe)
+        } else if self.require_signature {
+            Some(SignatureRequirement::Verified)
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -111,8 +130,8 @@ impl<'o> Walk<'o> {
                     node.signature = Some(sig);
                     return node;
                 }
-                if self.options.require_signature && sig.status != "verified" {
-                    node.error = Some(format!("signature required but {}: {}", sig.status, sig.detail));
+                if let Some(unmet) = self.options.signature_requirement().and_then(|r| r.error(&sig)) {
+                    node.error = Some(unmet);
                     node.signature = Some(sig);
                     return node;
                 }

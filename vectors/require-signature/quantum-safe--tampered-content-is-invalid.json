@@ -1,0 +1,13 @@
+{
+  "name": "quantum-safe--tampered-content-is-invalid",
+  "description": "--require-signature=quantum-safe on a signature that does not match the manifest bytes",
+  "requirement": "quantum-safe",
+  "verifyVector": "tampered-content-is-invalid",
+  "signature": {
+    "status": "invalid",
+    "detail": "ed25519 signature does not match manifest bytes"
+  },
+  "expect": {
+    "error": "quantum-safe signature required but invalid: ed25519 signature does not match manifest bytes"
+  }
+}

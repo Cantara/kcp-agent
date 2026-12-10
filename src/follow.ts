@@ -11,6 +11,7 @@ import { loadManifestText, parseManifest, resolveLocalManifestFile } from "./cli
 import { plan, type PlanOptions, type AgentPlan } from "./planner.js";
 import { verifyManifestText, resolveLocation, type SignatureResult, type VerifyOptions } from "./verify.js";
 import type { FetchGuard } from "./fetch.js";
+import { signatureRequirementError, toSignatureRequirement, type SignatureRequirement } from "./signature-requirement.js";
 import { resolve as resolvePath, isAbsolute } from "node:path";
 import { createHash } from "node:crypto";
 
@@ -25,8 +26,11 @@ export interface FollowOptions {
   maxNodes?: number;
   /** Skip signature verification entirely. */
   noVerify?: boolean;
-  /** Fail-closed unless every fetched manifest has a *verified* signature. */
-  requireSignature?: boolean;
+  /** Fail-closed unless every fetched manifest has a *verified* signature.
+   *  `true` (or `"verified"`) accepts any verified signature; `"quantum-safe"`
+   *  additionally requires the determining signature to be quantum-safe
+   *  (`SignatureResult.quantumSafe === true`) — see ./signature-requirement.ts. */
+  requireSignature?: boolean | SignatureRequirement;
   /** Pinned public key (path/URL/inline) for verification. */
   trustedKey?: string;
   /** Guard applied to every remote fetch (manifests, signatures, keys). */
@@ -100,8 +104,10 @@ export async function planTree(location: string, task: string, options: FollowOp
         node.error = `signature invalid: ${node.signature.detail}`;
         return node;
       }
-      if (options.requireSignature && node.signature.status !== "verified") {
-        node.error = `signature required but ${node.signature.status}: ${node.signature.detail}`;
+      const requirement = toSignatureRequirement(options.requireSignature);
+      const unmet = requirement && signatureRequirementError(requirement, node.signature);
+      if (unmet) {
+        node.error = unmet;
         return node;
       }
     }

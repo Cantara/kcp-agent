@@ -1,0 +1,23 @@
+{
+  "name": "verified--registry-dual-eddsa-verified",
+  "description": "--require-signature=verified on a REGISTRY-profile envelope carrying two EdDSA signatures (classical only)",
+  "requirement": "verified",
+  "verifyVector": "registry-dual-eddsa-verified",
+  "signature": {
+    "status": "verified",
+    "detail": "EdDSA signature verified (envelope key)",
+    "keyId": "top-key",
+    "algorithm": "EdDSA",
+    "quantumSafe": false,
+    "additional": [
+      {
+        "keyId": "additional-key",
+        "algorithm": "EdDSA",
+        "status": "verified"
+      }
+    ]
+  },
+  "expect": {
+    "error": null
+  }
+}

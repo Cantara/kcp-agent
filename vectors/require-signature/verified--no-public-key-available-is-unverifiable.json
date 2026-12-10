@@ -1,0 +1,13 @@
+{
+  "name": "verified--no-public-key-available-is-unverifiable",
+  "description": "--require-signature=verified on a signature with no key to check it against",
+  "requirement": "verified",
+  "verifyVector": "no-public-key-available-is-unverifiable",
+  "signature": {
+    "status": "unverifiable",
+    "detail": "no public key available"
+  },
+  "expect": {
+    "error": "signature required but unverifiable: no public key available"
+  }
+}

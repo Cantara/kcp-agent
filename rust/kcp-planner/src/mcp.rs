@@ -101,6 +101,7 @@ fn to_follow_options(args: &Value) -> FollowOptions {
         max_nodes: n("max_nodes").map(|x| x as usize),
         no_verify: false,
         require_signature: false,
+        require_quantum_safe: false,
         trusted_key: None,
         // A foreign MCP client is the untrusted-caller case: guard on unless opted in.
         fetch_guard: FetchGuard { allow_private: args.get("allow_private_hosts") == Some(&Value::Bool(true)), ..Default::default() },

@@ -9,10 +9,11 @@ use kcp_planner::{
 };
 use kcp_planner::planner::{BudgetInput, CapabilitiesInput};
 use kcp_planner::validate::load_local_manifest_text;
+use kcp_planner::SignatureRequirement;
 use sha2::{Digest, Sha256};
 use std::process::exit;
 
-const USAGE: &str = "Usage:\n  kcp-planner plan     \"<task>\" --manifest <path|dir|url> [options] [--trace] [--follow]\n  kcp-planner validate <path|dir|url> [--json]\n  kcp-planner diff     <a.json> <b.json> [--json]\n  kcp-planner replay   <plan.json> [--json]\n  kcp-planner mcp\n\nNetwork options: --follow --max-depth N --max-nodes N --no-verify\n  --require-signature --trust-key <path|url|inline> --allow-private-hosts\n\nRun `kcp-planner plan --help` for options.";
+const USAGE: &str = "Usage:\n  kcp-planner plan     \"<task>\" --manifest <path|dir|url> [options] [--trace] [--follow]\n  kcp-planner validate <path|dir|url> [--json]\n  kcp-planner diff     <a.json> <b.json> [--json]\n  kcp-planner replay   <plan.json> [--json]\n  kcp-planner mcp\n\nNetwork options: --follow --max-depth N --max-nodes N --no-verify\n  --require-signature[=quantum-safe] --trust-key <path|url|inline> --allow-private-hosts\n\nRun `kcp-planner plan --help` for options.";
 
 struct Args {
     command: String,
@@ -36,7 +37,8 @@ struct Args {
     max_depth: Option<usize>,
     max_nodes: Option<usize>,
     no_verify: bool,
-    require_signature: bool,
+    /// `--require-signature` (bare = `Verified`) or `--require-signature=<level>`.
+    require_signature: Option<SignatureRequirement>,
     trust_key: Option<String>,
     allow_private: bool,
 }
@@ -49,7 +51,7 @@ fn parse_args(argv: &[String]) -> Args {
         role: None, methods: None, credentials: None, attest: None,
         budget: None, currency: None, context_budget: None, json: false, trace: false,
         follow: false, max_depth: None, max_nodes: None, no_verify: false,
-        require_signature: false, trust_key: None, allow_private: false,
+        require_signature: None, trust_key: None, allow_private: false,
     };
     let rest = &argv[argv.len().min(1)..];
     let list = |s: &str| s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect::<Vec<_>>();
@@ -79,7 +81,19 @@ fn parse_args(argv: &[String]) -> Args {
             "--max-depth" => a.max_depth = next().parse().ok(),
             "--max-nodes" => a.max_nodes = next().parse().ok(),
             "--no-verify" => a.no_verify = true,
-            "--require-signature" => a.require_signature = true,
+            "--require-signature" => a.require_signature = Some(SignatureRequirement::Verified),
+            // The level is attached with `=` only: a space-separated value would be
+            // ambiguous with the positional task, so the bare flag keeps its meaning.
+            other if other.starts_with("--require-signature=") => {
+                match SignatureRequirement::parse(&other["--require-signature=".len()..]) {
+                    Some(level) => a.require_signature = Some(level),
+                    None => {
+                        let levels: Vec<&str> = SignatureRequirement::ALL.iter().map(|r| r.as_str()).collect();
+                        eprintln!("Invalid option: {} (expected one of: {})", other, levels.join(", "));
+                        exit(2);
+                    }
+                }
+            }
             "--trust-key" => a.trust_key = Some(next()),
             "--allow-private-hosts" => a.allow_private = true,
             "--help" | "-h" => {}
@@ -216,8 +230,8 @@ fn cmd_plan(a: &Args) {
         eprintln!("kcp-planner: {}: signature invalid: {}", source, sig.detail);
         exit(1);
     }
-    if a.require_signature && sig.status != "verified" {
-        eprintln!("kcp-planner: {}: signature required but {}: {}", source, sig.status, sig.detail);
+    if let Some(unmet) = a.require_signature.and_then(|r| r.error(&sig)) {
+        eprintln!("kcp-planner: {}: {}", source, unmet);
         exit(1);
     }
     if a.json {
@@ -292,7 +306,8 @@ mod net {
             max_depth: if a.follow { a.max_depth.unwrap_or(1) } else { 0 },
             max_nodes: a.max_nodes,
             no_verify: a.no_verify,
-            require_signature: a.require_signature,
+            require_signature: a.require_signature.is_some(),
+            require_quantum_safe: a.require_signature == Some(kcp_planner::SignatureRequirement::QuantumSafe),
             trusted_key: a.trust_key.clone(),
             fetch_guard: FetchGuard { allow_private: a.allow_private, ..Default::default() },
         }

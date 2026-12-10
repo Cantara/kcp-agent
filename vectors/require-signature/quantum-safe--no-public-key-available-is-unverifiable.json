@@ -1,0 +1,13 @@
+{
+  "name": "quantum-safe--no-public-key-available-is-unverifiable",
+  "description": "--require-signature=quantum-safe on a signature with no key to check it against",
+  "requirement": "quantum-safe",
+  "verifyVector": "no-public-key-available-is-unverifiable",
+  "signature": {
+    "status": "unverifiable",
+    "detail": "no public key available"
+  },
+  "expect": {
+    "error": "quantum-safe signature required but unverifiable: no public key available"
+  }
+}

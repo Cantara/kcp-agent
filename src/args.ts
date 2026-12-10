@@ -9,11 +9,21 @@
 // parseArgs throws rather than calling process.exit so the failure is observable; cli.ts
 // turns UnknownOptionError back into the same stderr message and exit code 2.
 
+import { parseSignatureRequirement, SIGNATURE_REQUIREMENTS } from "./signature-requirement.js";
+
 /** Thrown for an unrecognised `--flag`. cli.ts renders this as exit code 2. */
 export class UnknownOptionError extends Error {
   constructor(public readonly option: string) {
     super(`Unknown option: ${option}`);
     this.name = "UnknownOptionError";
+  }
+}
+
+/** Thrown for a known `--flag=<value>` whose value is not accepted. cli.ts renders this as exit code 2. */
+export class InvalidOptionValueError extends Error {
+  constructor(public readonly option: string, expected: string) {
+    super(`Invalid option: ${option} (${expected})`);
+    this.name = "InvalidOptionValueError";
   }
 }
 
@@ -37,7 +47,8 @@ export interface Args {
   maxNodes?: number;
   allowPrivateHosts: boolean;
   noVerify: boolean;
-  requireSignature: boolean;
+  /** `true` for the bare flag (any verified signature); `"quantum-safe"` for `--require-signature=quantum-safe`. */
+  requireSignature: boolean | "quantum-safe";
   trustKey?: string;
   json: boolean;
   model?: string;
@@ -127,6 +138,16 @@ export function parseArgs(argv: string[]): Args {
       case "--task": a.task = next(); explicitTask = true; break;
       case "--help": case "-h": a.help = true; break;
       default:
+        // `--require-signature=<level>`: the level is attached with `=` only.
+        // A space-separated value would be ambiguous with the positional task
+        // (`plan --require-signature "my task"` is valid today), so the bare
+        // flag keeps meaning exactly what it always did.
+        if (t.startsWith("--require-signature=")) {
+          const level = parseSignatureRequirement(t.slice("--require-signature=".length));
+          if (!level) throw new InvalidOptionValueError(t, `expected one of: ${SIGNATURE_REQUIREMENTS.join(", ")}`);
+          a.requireSignature = level === "verified" ? true : level;
+          break;
+        }
         if (t.startsWith("--")) throw new UnknownOptionError(t);
         positionals.push(t);
     }
@@ -172,6 +193,8 @@ export const OPTIONS =
   '  --allow-private-hosts   permit loopback/private hosts and http:// (off by default)\n' +
   '  --no-verify             skip manifest signature verification\n' +
   '  --require-signature     fail unless every manifest has a verified signature\n' +
+  '  --require-signature=quantum-safe\n' +
+  '                          ...and that signature is quantum-safe (ML-DSA-65-Ed25519)\n' +
   '  --trust-key <loc>       pinned ed25519 public key for verification\n' +
   '  --trace                 (plan) show the per-unit gate-cascade decision trace\n' +
   '  --json                  emit the result as JSON (stable, versioned: schemaVersion + kind)\n' +

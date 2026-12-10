@@ -1,0 +1,12 @@
+{
+  "name": "verified--unsigned-manifest",
+  "description": "--require-signature=verified on a manifest that declares no signature",
+  "requirement": "verified",
+  "signature": {
+    "status": "unsigned",
+    "detail": "manifest declares no signature"
+  },
+  "expect": {
+    "error": "signature required but unsigned: manifest declares no signature"
+  }
+}
