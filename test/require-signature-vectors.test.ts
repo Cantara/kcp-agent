@@ -16,10 +16,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyResolved, type ResolvedMaterial, type SignatureResult } from "../src/verify.js";
 import { isAlgorithmImplemented } from "../src/signature-registry.js";
+import { planTree } from "../src/follow.js";
 import {
   parseSignatureRequirement,
   signatureRequirementError,
   toSignatureRequirement,
+  strictestSignatureRequirement,
   SIGNATURE_REQUIREMENTS,
   type SignatureRequirement,
 } from "../src/signature-requirement.js";
@@ -84,8 +86,8 @@ describe("signatureRequirementError() conformance vectors", () => {
   }
 
   // The properties the corpus exists to pin, stated once in words.
-  it("`verified` accepts exactly the verified results, whatever the algorithm", () => {
-    for (const v of vectors.filter((x) => x.requirement === "verified")) {
+  it("`any` accepts exactly the verified results, whatever the algorithm", () => {
+    for (const v of vectors.filter((x) => x.requirement === "any")) {
       expect(v.expect.error === null, v.name).toBe(v.signature.status === "verified");
     }
   });
@@ -96,9 +98,9 @@ describe("signatureRequirementError() conformance vectors", () => {
     }
   });
 
-  it("`quantum-safe` is strictly stricter: it never accepts what `verified` rejects", () => {
+  it("`quantum-safe` is strictly stricter: it never accepts what `any` rejects", () => {
     for (const v of vectors.filter((x) => x.requirement === "quantum-safe" && x.expect.error === null)) {
-      expect(check("verified", v.signature), v.name).toBeNull();
+      expect(check("any", v.signature), v.name).toBeNull();
     }
   });
 
@@ -108,28 +110,78 @@ describe("signatureRequirementError() conformance vectors", () => {
       "quantum-safe signature required but the manifest verified with EdDSA, which is not quantum-safe: ed25519 signature verified (envelope key)",
     );
     expect(byName.get("quantum-safe--registry-dual-eddsa-and-hybrid-additional")!.expect.error).toContain("verified with EdDSA, which is not quantum-safe");
+  });
+
+  it("the refusal names the remedy exactly when a verified quantum-safe additional signature is present", () => {
+    const byName = new Map(vectors.map((v) => [v.name, v]));
+    const HINT = "(a verified ML-DSA-65-Ed25519 additional signature is present; pin its key with --trust-key to have it determine the result)";
+    const dual = byName.get("quantum-safe--registry-dual-eddsa-and-hybrid-additional")!;
+    expect(dual.expect.error!.endsWith(HINT), dual.expect.error!).toBe(true);
+    // Runtime without ML-DSA: the additional signature is `unsupported`, not verified — no hint.
+    expect(dual.expect_if_unsupported!["ML-DSA-65-Ed25519"].error).not.toContain("--trust-key");
+    // Classical-only manifests (one or two EdDSA signatures) have nothing to pin.
+    expect(byName.get("quantum-safe--envelope-verified-embedded-key")!.expect.error).not.toContain("--trust-key");
+    expect(byName.get("quantum-safe--registry-dual-eddsa-verified")!.expect.error).not.toContain("--trust-key");
+    // The hint is wording only: an unregistered or unverified additional entry never earns it, and `any` never prints it.
+    const base: SignatureResult = { status: "verified", detail: "d", algorithm: "EdDSA", quantumSafe: false };
+    expect(check("quantum-safe", { ...base, additional: [{ keyId: "k", algorithm: "ML-DSA-65-Ed25519", status: "unsupported" }] })).not.toContain("--trust-key");
+    expect(check("quantum-safe", { ...base, additional: [{ keyId: "k", algorithm: "SLH-DSA-SHA2-128s", status: "verified" }] })).not.toContain("--trust-key");
+    expect(check("quantum-safe", { ...base, additional: [{ keyId: "k", algorithm: "ML-DSA-65-Ed25519", status: "verified" }] })).toBe(
+      `quantum-safe signature required but the manifest verified with EdDSA, which is not quantum-safe: d ${HINT}`,
+    );
+    expect(check("any", { ...base, additional: [{ keyId: "k", algorithm: "ML-DSA-65-Ed25519", status: "verified" }] })).toBeNull();
     expect(byName.get("quantum-safe--registry-hybrid-only-verified")!.expect.error).toBeNull();
     expect(byName.get("quantum-safe--registry-pinned-hybrid-key-verified")!.expect.error).toBeNull();
   });
 
   it("an invalid result never satisfies either level, even when it names a quantum-safe algorithm", () => {
     const forged: SignatureResult = { status: "invalid", detail: "x", algorithm: "ML-DSA-65-Ed25519", quantumSafe: true };
-    expect(check("verified", forged)).toBe("signature required but invalid: x");
+    expect(check("any", forged)).toBe("signature required but invalid: x");
     expect(check("quantum-safe", forged)).toBe("quantum-safe signature required but invalid: x");
   });
 });
 
 describe("requirement parsing", () => {
   it("accepts exactly the documented levels", () => {
-    expect(parseSignatureRequirement("verified")).toBe("verified");
+    // RFC-0033 §7.2 reserves exactly `any` and `quantum-safe`.
+    expect(parseSignatureRequirement("any")).toBe("any");
     expect(parseSignatureRequirement("quantum-safe")).toBe("quantum-safe");
-    for (const bad of ["", "true", "Quantum-Safe", "quantum_safe", "pqc", "none"]) expect(parseSignatureRequirement(bad)).toBeUndefined();
+    for (const bad of ["", "true", "Quantum-Safe", "quantum_safe", "pqc", "none", "verified", "Any"]) expect(parseSignatureRequirement(bad)).toBeUndefined();
   });
 
   it("the historical boolean library option keeps its meaning", () => {
-    expect(toSignatureRequirement(true)).toBe("verified");
+    expect(toSignatureRequirement(true)).toBe("any");
     expect(toSignatureRequirement(false)).toBeUndefined();
     expect(toSignatureRequirement(undefined)).toBeUndefined();
+    expect(toSignatureRequirement("any")).toBe("any");
     expect(toSignatureRequirement("quantum-safe")).toBe("quantum-safe");
+  });
+
+  it("untyped callers: other values keep their historical truthiness, and are never read as quantum-safe", () => {
+    for (const truthy of [1, {}, []]) expect(toSignatureRequirement(truthy), String(truthy)).toBe("any");
+    for (const falsy of [0, null, "", NaN]) expect(toSignatureRequirement(falsy), String(falsy)).toBeUndefined();
+  });
+
+  it("untyped callers: an unknown level name throws rather than silently meaning either level", () => {
+    for (const bad of ["yes", "Quantum-Safe", "quantum_safe", "verified", "true", " "]) {
+      expect(() => toSignatureRequirement(bad), bad).toThrow(/unknown level/);
+    }
+  });
+
+  it("planTree rejects an unknown level before it reads anything, and treats a truthy non-string as `any`", async () => {
+    const sealed = path.join(ROOT, "examples", "sealed");
+    await expect(planTree(sealed, "task", { requireSignature: "Quantum-Safe" as never })).rejects.toThrow(/unknown level "Quantum-Safe"/);
+    await expect(planTree("/nonexistent/manifest", "task", { requireSignature: "yes" as never })).rejects.toThrow(/unknown level/);
+    const tree = await planTree(sealed, "task", { requireSignature: 1 as never });
+    expect(tree.error).toBeUndefined(); // classical manifest accepted, as before levels existed
+  });
+
+  it("the strictest of two levels wins, in either order", () => {
+    expect(strictestSignatureRequirement("quantum-safe", "any")).toBe("quantum-safe");
+    expect(strictestSignatureRequirement("any", "quantum-safe")).toBe("quantum-safe");
+    expect(strictestSignatureRequirement("any", "any")).toBe("any");
+    expect(strictestSignatureRequirement(undefined, "any")).toBe("any");
+    expect(strictestSignatureRequirement("quantum-safe", undefined)).toBe("quantum-safe");
+    expect(strictestSignatureRequirement(undefined, undefined)).toBeUndefined();
   });
 });

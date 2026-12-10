@@ -1,7 +1,7 @@
 {
-  "name": "verified--registry-dual-eddsa-verified",
-  "description": "--require-signature=verified on a REGISTRY-profile envelope carrying two EdDSA signatures (classical only)",
-  "requirement": "verified",
+  "name": "any--registry-dual-eddsa-verified",
+  "description": "--require-signature=any on a REGISTRY-profile envelope carrying two EdDSA signatures (classical only)",
+  "requirement": "any",
   "verifyVector": "registry-dual-eddsa-verified",
   "signature": {
     "status": "verified",

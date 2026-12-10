@@ -18,7 +18,7 @@
     ]
   },
   "expect": {
-    "error": "quantum-safe signature required but the manifest verified with EdDSA, which is not quantum-safe: EdDSA signature verified (envelope key)"
+    "error": "quantum-safe signature required but the manifest verified with EdDSA, which is not quantum-safe: EdDSA signature verified (envelope key) (a verified ML-DSA-65-Ed25519 additional signature is present; pin its key with --trust-key to have it determine the result)"
   },
   "expect_if_unsupported": {
     "ML-DSA-65-Ed25519": {

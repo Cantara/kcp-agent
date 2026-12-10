@@ -30,8 +30,8 @@
 //   --allow-private-hosts permit fetches to loopback/private/link-local hosts (and http://) — off by default
 //   --no-verify           skip manifest signature verification
 //   --require-signature   fail unless every manifest has a verified signature
-//   --require-signature=quantum-safe   ...and that signature is quantum-safe
-//   --trust-key <loc>     pinned ed25519 public key (path, URL, or inline) for verification
+//   --require-signature=quantum-safe   ...and that signature is quantum-safe (pair with --trust-key)
+//   --trust-key <loc>     pinned public key (path, URL, or inline) for verification: Ed25519, or the ML-DSA-65-Ed25519 hybrid key
 //   --trace               show the decision trace: per-unit gate cascade (plan only)
 //   --json                emit the result as JSON
 //   --correlation-id <id> opaque caller id echoed into the --json envelope (for audit joins)

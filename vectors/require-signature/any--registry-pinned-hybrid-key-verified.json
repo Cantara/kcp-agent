@@ -1,7 +1,7 @@
 {
-  "name": "verified--registry-pinned-hybrid-key-verified",
-  "description": "--require-signature=verified on a dual-signed manifest read WITH the hybrid key pinned: the hybrid signature determines the result",
-  "requirement": "verified",
+  "name": "any--registry-pinned-hybrid-key-verified",
+  "description": "--require-signature=any on a dual-signed manifest read WITH the hybrid key pinned: the hybrid signature determines the result",
+  "requirement": "any",
   "verifyVector": "registry-pinned-hybrid-key-verified",
   "signature": {
     "status": "verified",

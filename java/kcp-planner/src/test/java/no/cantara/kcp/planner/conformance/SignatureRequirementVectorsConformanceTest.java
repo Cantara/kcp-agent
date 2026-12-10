@@ -176,29 +176,29 @@ class SignatureRequirementVectorsConformanceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void quantumSafeIsStrictlyStricterThanVerified() throws IOException {
+    void quantumSafeIsStrictlyStricterThanAny() throws IOException {
         for (Map.Entry<String, Map<String, Object>> e : loadVectors()) {
             SignatureResult r = toResult((Map<String, Object>) e.getValue().get("signature"));
-            boolean verified = SignatureRequirement.VERIFIED.isSatisfiedBy(r);
+            boolean verified = SignatureRequirement.ANY.isSatisfiedBy(r);
             boolean quantumSafe = SignatureRequirement.QUANTUM_SAFE.isSatisfiedBy(r);
             assertEquals(r.verified(), verified, e.getKey());
             assertEquals(r.verified() && Boolean.TRUE.equals(r.quantumSafe()), quantumSafe, e.getKey());
-            assertTrue(!quantumSafe || verified, e.getKey() + ": quantum-safe accepted what verified rejects");
+            assertTrue(!quantumSafe || verified, e.getKey() + ": quantum-safe accepted what any rejects");
         }
     }
 
     @Test
     void anInvalidResultNeverSatisfiesEitherLevelEvenNamingAQuantumSafeAlgorithm() {
         SignatureResult forged = new SignatureResult(SignatureResult.INVALID, "x", null, "ML-DSA-65-Ed25519", true, null, null);
-        assertEquals("signature required but invalid: x", check(SignatureRequirement.VERIFIED, forged));
+        assertEquals("signature required but invalid: x", check(SignatureRequirement.ANY, forged));
         assertEquals("quantum-safe signature required but invalid: x", check(SignatureRequirement.QUANTUM_SAFE, forged));
     }
 
     @Test
     void parseAcceptsExactlyTheDocumentedLevels() {
-        assertEquals(Optional.of(SignatureRequirement.VERIFIED), SignatureRequirement.parse("verified"));
+        assertEquals(Optional.of(SignatureRequirement.ANY), SignatureRequirement.parse("any"));
         assertEquals(Optional.of(SignatureRequirement.QUANTUM_SAFE), SignatureRequirement.parse("quantum-safe"));
-        for (String bad : new String[] {"", "true", "Quantum-Safe", "quantum_safe", "pqc", "none", null}) {
+        for (String bad : new String[] {"", "true", "Quantum-Safe", "quantum_safe", "pqc", "none", "verified", "Any", null}) {
             assertEquals(Optional.empty(), SignatureRequirement.parse(bad), String.valueOf(bad));
         }
     }
@@ -246,6 +246,12 @@ class SignatureRequirementVectorsConformanceTest {
         assertTrue(dual.verified());
         assertEquals("EdDSA", dual.algorithm());
         assertTrue(check(SignatureRequirement.QUANTUM_SAFE, dual).startsWith(NOT_QUANTUM_SAFE));
+        // ...and the refusal says what would make it pass — only when the hybrid
+        // additional signature actually verified in this runtime.
+        String hint = "(a verified ML-DSA-65-Ed25519 additional signature is present; pin its key with --trust-key to have it determine the result)";
+        assertEquals(SignatureRegistry.isAlgorithmImplemented("ML-DSA-65-Ed25519"),
+                check(SignatureRequirement.QUANTUM_SAFE, dual).endsWith(hint), check(SignatureRequirement.QUANTUM_SAFE, dual));
+        assertFalse(check(SignatureRequirement.QUANTUM_SAFE, sealed).contains("--trust-key"));
     }
 
     @Test
@@ -263,13 +269,13 @@ class SignatureRequirementVectorsConformanceTest {
     }
 
     @Test
-    void cTheVerifiedLevelIsUnchangedOnBothKinds() throws IOException {
-        assertEquals(null, check(SignatureRequirement.VERIFIED, verifyExample("sealed", null)));
-        assertEquals(null, check(SignatureRequirement.VERIFIED, verifyExample("sealed-hybrid", null)));
+    void cTheAnyLevelIsUnchangedOnBothKinds() throws IOException {
+        assertEquals(null, check(SignatureRequirement.ANY, verifyExample("sealed", null)));
+        assertEquals(null, check(SignatureRequirement.ANY, verifyExample("sealed-hybrid", null)));
         if (SignatureRegistry.isAlgorithmImplemented("ML-DSA-65-Ed25519")) {
-            assertEquals(null, check(SignatureRequirement.VERIFIED, verifyExample("sealed-hybrid", hybridKey())));
+            assertEquals(null, check(SignatureRequirement.ANY, verifyExample("sealed-hybrid", hybridKey())));
         }
-        String unsigned = check(SignatureRequirement.VERIFIED, verifyExample("fjordwire", null));
+        String unsigned = check(SignatureRequirement.ANY, verifyExample("fjordwire", null));
         assertEquals("signature required but unsigned: manifest declares no signature", unsigned);
         assertFalse(unsigned.contains("quantum-safe"));
     }

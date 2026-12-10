@@ -1,7 +1,7 @@
 {
-  "name": "verified--registry-hybrid-only-verified",
-  "description": "--require-signature=verified on a top-level ML-DSA-65-Ed25519 signature that verifies on its envelope key",
-  "requirement": "verified",
+  "name": "any--registry-hybrid-only-verified",
+  "description": "--require-signature=any on a top-level ML-DSA-65-Ed25519 signature that verifies on its envelope key",
+  "requirement": "any",
   "verifyVector": "registry-hybrid-only-verified",
   "signature": {
     "status": "verified",

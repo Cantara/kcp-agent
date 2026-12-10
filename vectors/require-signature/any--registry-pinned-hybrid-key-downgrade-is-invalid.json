@@ -1,7 +1,7 @@
 {
-  "name": "verified--registry-pinned-hybrid-key-downgrade-is-invalid",
-  "description": "--require-signature=verified on a pinned hybrid key whose signature was stripped (downgrade attempt)",
-  "requirement": "verified",
+  "name": "any--registry-pinned-hybrid-key-downgrade-is-invalid",
+  "description": "--require-signature=any on a pinned hybrid key whose signature was stripped (downgrade attempt)",
+  "requirement": "any",
   "verifyVector": "registry-pinned-hybrid-key-downgrade-is-invalid",
   "signature": {
     "status": "invalid",

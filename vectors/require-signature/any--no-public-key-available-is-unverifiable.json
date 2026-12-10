@@ -1,7 +1,7 @@
 {
-  "name": "verified--no-public-key-available-is-unverifiable",
-  "description": "--require-signature=verified on a signature with no key to check it against",
-  "requirement": "verified",
+  "name": "any--no-public-key-available-is-unverifiable",
+  "description": "--require-signature=any on a signature with no key to check it against",
+  "requirement": "any",
   "verifyVector": "no-public-key-available-is-unverifiable",
   "signature": {
     "status": "unverifiable",

@@ -1,7 +1,7 @@
 {
-  "name": "verified--unsigned-manifest",
-  "description": "--require-signature=verified on a manifest that declares no signature",
-  "requirement": "verified",
+  "name": "any--unsigned-manifest",
+  "description": "--require-signature=any on a manifest that declares no signature",
+  "requirement": "any",
   "signature": {
     "status": "unsigned",
     "detail": "manifest declares no signature"

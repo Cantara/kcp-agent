@@ -27,9 +27,11 @@ export interface FollowOptions {
   /** Skip signature verification entirely. */
   noVerify?: boolean;
   /** Fail-closed unless every fetched manifest has a *verified* signature.
-   *  `true` (or `"verified"`) accepts any verified signature; `"quantum-safe"`
+   *  `true` (or `"any"`) accepts any verified signature; `"quantum-safe"`
    *  additionally requires the determining signature to be quantum-safe
-   *  (`SignatureResult.quantumSafe === true`) — see ./signature-requirement.ts. */
+   *  (`SignatureResult.quantumSafe === true`) — see ./signature-requirement.ts.
+   *  Any other string throws; without `trustedKey` either level is an
+   *  integrity check against the envelope's own key, not authenticity. */
   requireSignature?: boolean | SignatureRequirement;
   /** Pinned public key (path/URL/inline) for verification. */
   trustedKey?: string;
@@ -64,6 +66,8 @@ export async function planTree(location: string, task: string, options: FollowOp
   const maxDepth = options.maxDepth ?? 0;
   const maxNodes = options.maxNodes ?? DEFAULT_MAX_NODES;
   const fetchGuard = options.fetchGuard ?? {};
+  // Resolved once, before anything is fetched: an unknown level throws here.
+  const requirement = toSignatureRequirement(options.requireSignature);
   const visited = new Set<string>();
   // Total manifests fetched, tree-wide: depth and cycle detection bound the
   // *shape* of the walk but not its breadth — one hostile hub can declare
@@ -104,7 +108,6 @@ export async function planTree(location: string, task: string, options: FollowOp
         node.error = `signature invalid: ${node.signature.detail}`;
         return node;
       }
-      const requirement = toSignatureRequirement(options.requireSignature);
       const unmet = requirement && signatureRequirementError(requirement, node.signature);
       if (unmet) {
         node.error = unmet;

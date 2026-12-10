@@ -1,7 +1,7 @@
 {
-  "name": "verified--tampered-content-is-invalid",
-  "description": "--require-signature=verified on a signature that does not match the manifest bytes",
-  "requirement": "verified",
+  "name": "any--tampered-content-is-invalid",
+  "description": "--require-signature=any on a signature that does not match the manifest bytes",
+  "requirement": "any",
   "verifyVector": "tampered-content-is-invalid",
   "signature": {
     "status": "invalid",

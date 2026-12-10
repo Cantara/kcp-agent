@@ -62,6 +62,13 @@ describe("(a) a classical-only verified manifest does not satisfy --require-sign
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("verified with EdDSA, which is not quantum-safe");
   });
+
+  it.runIf(HYBRID)("...and the refusal says what would make it pass: pin the hybrid key", () => {
+    const r = plan(SEALED_HYBRID, "--require-signature=quantum-safe");
+    expect(r.stderr).toContain("(a verified ML-DSA-65-Ed25519 additional signature is present; pin its key with --trust-key to have it determine the result)");
+    // A manifest with no quantum-safe signature at all gets no such hint.
+    expect(plan(SEALED, "--require-signature=quantum-safe").stderr).not.toContain("--trust-key");
+  });
 });
 
 describe("(b) a hybrid-verified manifest satisfies --require-signature=quantum-safe", () => {
@@ -104,16 +111,20 @@ describe("(c) the bare --require-signature is unchanged", () => {
     expect(r.stderr).not.toContain("quantum-safe");
   });
 
-  it("--require-signature=verified is the bare flag spelled out", () => {
-    expect(plan(SEALED, "--require-signature=verified").status).toBe(0);
-    expect(plan(UNSIGNED, "--require-signature=verified").stderr).toContain("signature required but unsigned");
-    expect(parseArgs(["plan", "--require-signature=verified"]).requireSignature).toBe(true);
+  it("--require-signature=any (the RFC-0033 §7.2 name) is the bare flag spelled out", () => {
+    expect(plan(SEALED, "--require-signature=any").status).toBe(0);
+    const r = plan(UNSIGNED, "--require-signature=any");
+    expect(r.stderr).toContain("signature required but unsigned");
+    expect(r.stderr).not.toContain("quantum-safe");
+    expect(parseArgs(["plan", "--require-signature=any"]).requireSignature).toBe(true);
   });
 
   it("the bare flag still does not swallow the next argument", () => {
-    const a = parseArgs(["plan", "--require-signature", "quantum-safe", "--manifest", "m"]);
+    const a = parseArgs(["plan", "--require-signature", "my task", "--manifest", "m"]);
     expect(a.requireSignature).toBe(true);
-    expect(a.task).toBe("quantum-safe");
+    expect(a.task).toBe("my task");
+    // `any` after the bare flag is a task word: the requirement is `any` either way.
+    expect(parseArgs(["plan", "--require-signature", "any", "docs"]).task).toBe("any docs");
   });
 
   it("without any --require-signature nothing is required (an unsigned manifest still plans)", () => {
@@ -149,8 +160,38 @@ describe("the flag's value is validated", () => {
   it("an unknown level is a usage error (exit 2), never a silent fallback to a weaker requirement", () => {
     const r = plan(SEALED, "--require-signature=quantum");
     expect(r.status).toBe(2);
-    expect(r.stderr).toContain("Invalid option: --require-signature=quantum (expected one of: verified, quantum-safe)");
+    expect(r.stderr).toContain("Invalid option: --require-signature=quantum (expected one of: any, quantum-safe)");
     expect(() => parseArgs(["plan", "--require-signature="])).toThrow(InvalidOptionValueError);
+    // `verified` was never a level name: RFC-0033 §7.2 reserves `any`.
+    expect(plan(SEALED, "--require-signature=verified").status).toBe(2);
+  });
+
+  it("the space-separated form is a usage error, not the weaker bare flag plus a task word", () => {
+    const r = spawnSync("node", [CLI, "plan", "my task", "--manifest", SEALED, "--json", "--require-signature", "quantum-safe"], { encoding: "utf8", cwd: ROOT });
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toContain("Invalid option: --require-signature quantum-safe (the level is attached with '=': use --require-signature=quantum-safe)");
+    expect(() => parseArgs(["plan", "--require-signature", "quantum-safe", "--manifest", "m"])).toThrow(InvalidOptionValueError);
+  });
+
+  it("a repeated flag keeps the strictest level, in either order", () => {
+    for (const flags of [
+      ["--require-signature=quantum-safe", "--require-signature"],
+      ["--require-signature", "--require-signature=quantum-safe"],
+      ["--require-signature=quantum-safe", "--require-signature=any"],
+      ["--require-signature=any", "--require-signature=quantum-safe"],
+    ]) {
+      expect(parseArgs(["plan", ...flags]).requireSignature, flags.join(" ")).toBe("quantum-safe");
+      const r = plan(SEALED, ...flags);
+      expect(r.status, flags.join(" ")).toBe(1);
+      expect(r.stderr).toContain("verified with EdDSA, which is not quantum-safe");
+    }
+    expect(parseArgs(["plan", "--require-signature", "--require-signature=any"]).requireSignature).toBe(true);
+  });
+
+  it("the help states the pinned-key limit", () => {
+    const help = spawnSync("node", [CLI, "plan", "--help"], { encoding: "utf8", cwd: ROOT });
+    expect(help.stdout + help.stderr).toContain("Pair with --trust-key");
   });
 
   it("parses to the level", () => {

@@ -213,14 +213,14 @@ fn every_vector_holds_on_the_live_verification_result() {
 }
 
 #[test]
-fn quantum_safe_is_strictly_stricter_than_verified() {
+fn quantum_safe_is_strictly_stricter_than_any() {
     for (_, v) in load_vectors() {
         let result: SignatureResult = v.signature.into();
-        let verified = SignatureRequirement::Verified.error(&result).is_none();
+        let verified = SignatureRequirement::Any.error(&result).is_none();
         let quantum_safe = SignatureRequirement::QuantumSafe.error(&result).is_none();
         assert_eq!(verified, result.status == "verified", "{}", v.name);
         assert_eq!(quantum_safe, result.status == "verified" && result.quantum_safe == Some(true), "{}", v.name);
-        assert!(!quantum_safe || verified, "{}: quantum-safe accepted what verified rejects", v.name);
+        assert!(!quantum_safe || verified, "{}: quantum-safe accepted what any rejects", v.name);
     }
 }
 
@@ -233,15 +233,46 @@ fn an_invalid_result_never_satisfies_either_level_even_naming_a_quantum_safe_alg
         quantum_safe: Some(true),
         ..Default::default()
     };
-    assert_eq!(SignatureRequirement::Verified.error(&forged).as_deref(), Some("signature required but invalid: x"));
+    assert_eq!(SignatureRequirement::Any.error(&forged).as_deref(), Some("signature required but invalid: x"));
     assert_eq!(SignatureRequirement::QuantumSafe.error(&forged).as_deref(), Some("quantum-safe signature required but invalid: x"));
 }
 
 #[test]
 fn parse_accepts_exactly_the_documented_levels() {
-    assert_eq!(SignatureRequirement::parse("verified"), Some(SignatureRequirement::Verified));
+    assert_eq!(SignatureRequirement::parse("any"), Some(SignatureRequirement::Any));
     assert_eq!(SignatureRequirement::parse("quantum-safe"), Some(SignatureRequirement::QuantumSafe));
-    for bad in ["", "true", "Quantum-Safe", "quantum_safe", "pqc", "none"] {
+    for bad in ["", "true", "Quantum-Safe", "quantum_safe", "pqc", "none", "verified", "Any"] {
         assert_eq!(SignatureRequirement::parse(bad), None, "{:?}", bad);
     }
+}
+
+/// The refusal names the remedy exactly when a verified quantum-safe additional
+/// signature is present. Wording only: an unsupported or unregistered additional
+/// entry never earns the hint, and `any` is satisfied regardless.
+#[test]
+fn the_refusal_names_the_remedy_only_for_a_verified_quantum_safe_additional_signature() {
+    const HINT: &str = "(a verified ML-DSA-65-Ed25519 additional signature is present; pin its key with --trust-key to have it determine the result)";
+    let with = |algorithm: &str, status: &str| SignatureResult {
+        status: "verified".into(),
+        detail: "d".into(),
+        algorithm: Some("EdDSA".into()),
+        quantum_safe: Some(false),
+        additional: Some(vec![AdditionalSignatureStatus { key_id: "k".into(), algorithm: algorithm.into(), status: status.into() }]),
+        ..Default::default()
+    };
+    assert_eq!(
+        SignatureRequirement::QuantumSafe.error(&with("ML-DSA-65-Ed25519", "verified")),
+        Some(format!("quantum-safe signature required but the manifest verified with EdDSA, which is not quantum-safe: d {}", HINT))
+    );
+    assert!(!SignatureRequirement::QuantumSafe.error(&with("ML-DSA-65-Ed25519", "unsupported")).unwrap().contains("--trust-key"));
+    assert!(!SignatureRequirement::QuantumSafe.error(&with("SLH-DSA-SHA2-128s", "verified")).unwrap().contains("--trust-key"));
+    assert!(!SignatureRequirement::QuantumSafe.error(&with("EdDSA", "verified")).unwrap().contains("--trust-key"));
+    assert_eq!(SignatureRequirement::Any.error(&with("ML-DSA-65-Ed25519", "verified")), None);
+}
+
+#[test]
+fn levels_are_ordered_weakest_first_so_max_is_the_strictest() {
+    assert!(SignatureRequirement::QuantumSafe > SignatureRequirement::Any);
+    assert_eq!(None.max(Some(SignatureRequirement::Any)), Some(SignatureRequirement::Any));
+    assert_eq!(Some(SignatureRequirement::QuantumSafe).max(Some(SignatureRequirement::Any)), Some(SignatureRequirement::QuantumSafe));
 }

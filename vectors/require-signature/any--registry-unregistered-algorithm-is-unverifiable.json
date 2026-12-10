@@ -1,7 +1,7 @@
 {
-  "name": "verified--registry-unregistered-algorithm-is-unverifiable",
-  "description": "--require-signature=verified on an envelope naming an algorithm this registry does not know",
-  "requirement": "verified",
+  "name": "any--registry-unregistered-algorithm-is-unverifiable",
+  "description": "--require-signature=any on an envelope naming an algorithm this registry does not know",
+  "requirement": "any",
   "verifyVector": "registry-unregistered-algorithm-is-unverifiable",
   "signature": {
     "status": "unverifiable",

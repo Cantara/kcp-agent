@@ -1,7 +1,7 @@
 {
-  "name": "verified--raw-signature-file-with-declared-key",
-  "description": "--require-signature=verified on a raw (non-envelope) Ed25519 signature that verifies against the manifest-declared key",
-  "requirement": "verified",
+  "name": "any--raw-signature-file-with-declared-key",
+  "description": "--require-signature=any on a raw (non-envelope) Ed25519 signature that verifies against the manifest-declared key",
+  "requirement": "any",
   "verifyVector": "raw-signature-file-with-declared-key",
   "signature": {
     "status": "verified",

@@ -1,7 +1,7 @@
 {
-  "name": "verified--registry-dual-eddsa-and-hybrid-additional",
-  "description": "--require-signature=verified on a dual-signed manifest read WITHOUT a pinned hybrid key: the classical top-level signature determines the result (RFC-0033 R3), so the verified additional hybrid signature does not make it quantum-safe",
-  "requirement": "verified",
+  "name": "any--registry-dual-eddsa-and-hybrid-additional",
+  "description": "--require-signature=any on a dual-signed manifest read WITHOUT a pinned hybrid key: the classical top-level signature determines the result (RFC-0033 R3), so the verified additional hybrid signature does not make it quantum-safe",
+  "requirement": "any",
   "verifyVector": "registry-dual-eddsa-and-hybrid-additional",
   "signature": {
     "status": "verified",

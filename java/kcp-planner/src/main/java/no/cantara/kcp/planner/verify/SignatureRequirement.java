@@ -10,14 +10,22 @@ import java.util.Optional;
  *
  * <p>This is deliberately not a verification path. {@link #error} is a pure
  * function of the {@link SignatureResult} the verifier already produced — it
- * never looks at keys, bytes or the registry, so it cannot promote or demote an
- * algorithm.</p>
+ * never looks at keys or bytes, and the accept/refuse decision never looks at the
+ * registry, so it cannot promote or demote an algorithm. (The registry is read
+ * only to word a hint in one refusal message; see {@code pinHint}.) The levels are
+ * named as RFC-0033 §7.2 reserves them.</p>
  *
  * <p>RFC-0033 R3 falls out of the definition of {@link #QUANTUM_SAFE} without a
  * special case: a dual-signed manifest read without a pinned hybrid key is
  * determined by its classical top-level signature, reports {@code quantumSafe:
  * false}, and so does not satisfy it — a verified <em>additional</em> signature is
  * not enough, because an attacker who can forge the classical one can drop it.</p>
+ *
+ * <p>Limit (design-v1.md §4): without a pinned key ({@code VerifyOptions}'
+ * trusted key, the CLIs' {@code --trust-key}) either level is an integrity check
+ * only — the signature is checked against the key the envelope itself supplies,
+ * so a forger can supply their own hybrid key. {@link #QUANTUM_SAFE} is an
+ * authenticity requirement only together with a pinned key.</p>
  *
  * <pre>{@code
  * LoadedManifest lm = client.load(location, true);
@@ -29,7 +37,7 @@ import java.util.Optional;
 public enum SignatureRequirement {
 
     /** Any verified signature, classical or quantum-safe (the bare {@code --require-signature}). */
-    VERIFIED("verified"),
+    ANY("any"),
 
     /**
      * The result must be {@code verified} AND carry {@code quantumSafe: true}: the
@@ -72,7 +80,7 @@ public enum SignatureRequirement {
      * @return the refusal message, or empty when the requirement is met
      */
     public Optional<String> error(SignatureResult result) {
-        if (this == VERIFIED) {
+        if (this == ANY) {
             return result.verified()
                     ? Optional.empty()
                     : Optional.of("signature required but " + result.status() + ": " + result.detail());
@@ -86,7 +94,27 @@ public enum SignatureRequirement {
         // LEGACY-profile results carry no `algorithm`; that profile is EdDSA only.
         String algorithm = result.algorithm() != null ? result.algorithm() : "EdDSA";
         return Optional.of("quantum-safe signature required but the manifest verified with " + algorithm
-                + ", which is not quantum-safe: " + result.detail());
+                + ", which is not quantum-safe: " + result.detail() + pinHint(result));
+    }
+
+    /**
+     * The remedy for the one refusal that otherwise misleads: a manifest that DOES
+     * carry a verified quantum-safe additional signature, refused because its
+     * classical signature determined the result. Wording only — the decision is
+     * already made when this runs.
+     */
+    private static String pinHint(SignatureResult result) {
+        if (result.additional() == null) {
+            return "";
+        }
+        for (AdditionalSignatureStatus a : result.additional()) {
+            SignatureAlgorithmRow row = SignatureRegistry.findRow(SignatureRegistry.REGISTRY, a.algorithm());
+            if ("verified".equals(a.status()) && row != null && row.quantumSafe()) {
+                return " (a verified " + a.algorithm()
+                        + " additional signature is present; pin its key with --trust-key to have it determine the result)";
+            }
+        }
+        return "";
     }
 
     /** Whether {@code result} satisfies this requirement. */

@@ -134,20 +134,76 @@ fn c_bare_flag_refuses_an_unsigned_manifest_with_the_same_message_as_before() {
     assert!(!stderr(&o).contains("quantum-safe"), "the bare flag must not mention quantum safety: {}", stderr(&o));
 }
 
+/// `any` is the name RFC-0033 §7.2 reserves for the bare flag's level.
 #[test]
-fn c_equals_verified_is_the_bare_flag_spelled_out() {
-    assert!(plan(&example("sealed"), &["--require-signature=verified"]).status.success());
-    let o = plan(&example("fjordwire"), &["--require-signature=verified"]);
+fn c_equals_any_is_the_bare_flag_spelled_out() {
+    assert!(plan(&example("sealed"), &["--require-signature=any"]).status.success());
+    let o = plan(&example("fjordwire"), &["--require-signature=any"]);
     assert_refused(&o, "signature required but unsigned");
     assert!(!stderr(&o).contains("quantum-safe"));
 }
 
-/// `--require-signature quantum-safe` (space, not `=`) is the bare flag followed
-/// by a positional — exactly as before the level existed.
+/// The bare flag followed by a positional is still the bare flag plus a task
+/// word — including the word `any`, which names the same requirement.
 #[test]
 fn c_bare_flag_still_does_not_swallow_the_next_argument() {
+    for word in ["more", "any"] {
+        let o = plan(&example("sealed"), &["--require-signature", word]);
+        assert!(o.status.success(), "exit {:?}\nstderr: {}", o.status.code(), stderr(&o));
+        let out: serde_json::Value = serde_json::from_slice(&o.stdout).expect("plan json");
+        assert_eq!(out["task"], format!("task {}", word));
+    }
+}
+
+/// `--require-signature quantum-safe` (space, not `=`) would be the WEAKER bare
+/// flag plus a task word, exiting 0 on a classical manifest. It is a usage error.
+#[test]
+fn the_space_separated_form_is_a_usage_error_not_the_weaker_requirement() {
     let o = plan(&example("sealed"), &["--require-signature", "quantum-safe"]);
-    assert!(o.status.success(), "exit {:?}\nstderr: {}", o.status.code(), stderr(&o));
+    assert_eq!(o.status.code(), Some(2), "stderr: {}", stderr(&o));
+    assert!(o.stdout.is_empty());
+    assert!(
+        stderr(&o).contains("Invalid option: --require-signature quantum-safe (the level is attached with '=': use --require-signature=quantum-safe)"),
+        "{}",
+        stderr(&o)
+    );
+}
+
+/// A repeated flag keeps the strictest level, in either order.
+#[test]
+fn a_repeated_flag_keeps_the_strictest_level() {
+    for flags in [
+        [QUANTUM_SAFE, "--require-signature"],
+        ["--require-signature", QUANTUM_SAFE],
+        [QUANTUM_SAFE, "--require-signature=any"],
+        ["--require-signature=any", QUANTUM_SAFE],
+    ] {
+        assert_refused(&plan(&example("sealed"), &flags), NOT_QUANTUM_SAFE);
+    }
+    assert!(plan(&example("sealed"), &["--require-signature", "--require-signature=any"]).status.success());
+}
+
+/// The refusal for a dual-signed manifest says what would make it pass.
+#[cfg(feature = "verify-mldsa")]
+#[test]
+fn a_dual_signed_refusal_names_the_remedy() {
+    let o = plan(&example("sealed-hybrid"), &[QUANTUM_SAFE]);
+    assert_refused(&o, "(a verified ML-DSA-65-Ed25519 additional signature is present; pin its key with --trust-key to have it determine the result)");
+    assert!(!stderr(&plan(&example("sealed"), &[QUANTUM_SAFE])).contains("--trust-key"));
+}
+
+/// `--trace` is not a way around the signature checks (it used to return before
+/// any verification ran, for the bare flag too).
+#[test]
+fn trace_enforces_the_signature_requirement() {
+    assert_refused(&plan(&example("fjordwire"), &["--trace", QUANTUM_SAFE]), "quantum-safe signature required but unsigned");
+    assert_refused(&plan(&example("fjordwire"), &["--trace", "--require-signature"]), "signature required but unsigned");
+    assert_refused(&plan(&example("sealed"), &["--trace", QUANTUM_SAFE]), NOT_QUANTUM_SAFE);
+    assert_refused(&plan(&example("governed-skills/knowledge.tampered.yaml"), &["--trace"]), "signature invalid:");
+    assert_refused(&plan(&example("sealed"), &["--trace", "--trust-key", "0boPh4gTKW/HJYdcKlUtvEP4IAl/XPhzMLsEAzxu2Og="]), "signature invalid:");
+    // Nothing required, nothing refused: the trace of an unsigned manifest still prints.
+    assert!(plan(&example("fjordwire"), &["--trace"]).status.success());
+    assert!(plan(&example("sealed"), &["--trace", "--require-signature"]).status.success());
 }
 
 #[test]
@@ -185,8 +241,10 @@ fn d_a_wrong_pinned_key_is_still_invalid_not_merely_not_quantum_safe() {
 fn an_unknown_level_is_a_usage_error_never_a_weaker_requirement() {
     let o = plan(&example("sealed"), &["--require-signature=quantum"]);
     assert_eq!(o.status.code(), Some(2), "stderr: {}", stderr(&o));
-    assert!(stderr(&o).contains("Invalid option: --require-signature=quantum (expected one of: verified, quantum-safe)"), "{}", stderr(&o));
+    assert!(stderr(&o).contains("Invalid option: --require-signature=quantum (expected one of: any, quantum-safe)"), "{}", stderr(&o));
     assert!(o.stdout.is_empty());
+    // `verified` was never a level name: RFC-0033 §7.2 reserves `any`.
+    assert_eq!(plan(&example("sealed"), &["--require-signature=verified"]).status.code(), Some(2));
 }
 
 // ── the same requirement on the `--follow` path ──────────────────────────────
