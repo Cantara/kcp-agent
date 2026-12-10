@@ -506,6 +506,62 @@ warning unless `--require-signature`. Supported: JSON signature envelopes
 (`{algorithm, public_key, signature}`), raw base64/hex signatures, and PEM / SPKI-DER / raw-32-byte
 keys. Pin a publisher key with `--trust-key` so the manifest can't attest for itself.
 
+### Post-quantum signatures (ML-DSA-65-Ed25519)
+
+Alongside plain Ed25519, kcp-agent's signature registry carries a second row:
+**ML-DSA-65-Ed25519**, a FIPS 204 ML-DSA-65 + Ed25519 hybrid construction
+([RFC-0033 §4](https://github.com/Cantara/knowledge-context-protocol)) — a quantum-safe
+signature over the same manifest bytes, carried alongside the classical one so that breaking
+Ed25519 alone is never enough to forge a manifest. Verification runs both signatures
+independently (AND-semantics, never one opaque composite) and reports which one determined the
+result.
+
+`--require-signature` takes an optional level, weakest first:
+
+| Flag | Demands |
+|------|---------|
+| `--require-signature` (bare) or `=any` | any verified signature, classical or quantum-safe — unchanged from before this existed |
+| `--require-signature=quantum-safe` | the result is `verified` **and** the signature that determined it is a quantum-safe registry row (today: ML-DSA-65-Ed25519) |
+
+Repeating the flag never weakens it — `--require-signature=quantum-safe --require-signature`
+stays at `quantum-safe`. A dual-signed manifest read *without* a pinned key is judged by its
+classical top-level signature alone, so a verified additional quantum-safe signature does not by
+itself satisfy `=quantum-safe` (an attacker who can forge the classical signature could otherwise
+just drop the strong one); the refusal message says so and names `--trust-key` as the remedy.
+
+**Known limitation:** without `--trust-key`, either level checks integrity only — the manifest
+is verified against whatever key its own envelope supplies, so a forger can supply their own
+(correctly self-consistent) hybrid key. `--require-signature=quantum-safe` is an *authenticity*
+guarantee — proof of who signed, not just that the bytes are unaltered — only together with a
+pinned key. `--no-verify` bypasses signature checking entirely, at any requirement level,
+including `quantum-safe`.
+
+#### Per-runtime support
+
+| | TypeScript (reference) | Rust | Java |
+|---|---|---|---|
+| Algorithm registry + strict envelope | ✅ | ✅ | ✅ |
+| Ed25519 | ✅ (WebCrypto) | ✅ (`ed25519-dalek`) | ✅ (JDK-native) |
+| ML-DSA-65-Ed25519 hybrid | ✅ | ✅ (`fips204`, feature `verify-mldsa`, on by default) | ✅ (Bouncy Castle) |
+| `--require-signature=quantum-safe` / `=any` | ✅ (CLI + library) | ✅ (CLI + library) | ✅ (library only — no CLI) |
+
+All three are proven to agree by replaying the same shared conformance vectors
+(`vectors/signature/`, `vectors/require-signature/`).
+
+**Known limitation — Ed25519 small-order-key handling diverges across runtimes, and the
+divergence is itself Node-version-dependent.** Node's WebCrypto Ed25519 verifier changed
+behavior between the TS reference's Node versions:
+[Node ≥ 24.19.0](https://github.com/nodejs/node/pull/64629) rejects certain small-order Ed25519
+points at verify time — a check broader than RFC 8032's canonical-encoding rule — while earlier
+Node accepts them. Java's Ed25519 (JDK-native, not Bouncy Castle) applies no small-order-point
+check at all and is therefore the lenient side on 8 canonical small-order encodings when compared
+against current Node; it is the *stricter* side on a separate 6 non-canonical encodings that
+old Node (and Rust's `ed25519-dalek`, non-strict mode) accepted. Neither divergence is reachable
+for any real-world key, and both are pinned and documented as deliberate, tested gaps in
+[`java/kcp-planner/README.md`](java/kcp-planner/README.md#network--signature-verification) —
+not something this project can "fix" by picking a side, since the correct answer depends on
+which upstream Ed25519 implementation an agent's own runtime ships.
+
 ## The network boundary
 
 A manifest is untrusted input that *chooses* URLs the agent then fetches — federation refs,

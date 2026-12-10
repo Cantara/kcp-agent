@@ -69,11 +69,33 @@ npx kcp-agent plan "task" --manifest https://example.com/knowledge.yaml --requir
 
 # pin the publisher's key so the manifest can't attest for itself
 npx kcp-agent plan "task" --manifest … --trust-key ./publisher.pub
+
+# refuse anything that isn't quantum-safe (ML-DSA-65-Ed25519) — see below
+npx kcp-agent plan "task" --manifest … --require-signature=quantum-safe --trust-key ./publisher.pub
 ```
 
 An embedded key proves **integrity** (these bytes weren't altered since signing), not
 **identity** (who signed). `--trust-key` binds identity by pinning the key out-of-band —
 a pinned key overrides whatever the envelope carries.
+
+## 5. Go quantum-safe
+
+A manifest can carry a second, quantum-safe signature alongside the classical Ed25519 one —
+**ML-DSA-65-Ed25519**, a FIPS 204 ML-DSA-65 + Ed25519 hybrid. kcp-agent verifies both
+signatures independently and only accepts the pair when neither one disagrees — breaking
+Ed25519 alone is never enough to forge a manifest signed this way.
+
+`--require-signature=quantum-safe` refuses to plan unless the signature that determined the
+result is this quantum-safe row. **Without `--trust-key` this is still only an integrity
+check** — the manifest is judged against whatever key its own envelope supplies, so pin the
+publisher's hybrid key to turn it into an authenticity guarantee. A manifest that carries a
+verified quantum-safe *additional* signature but was read without a pinned key is judged by its
+classical signature alone and does **not** satisfy `=quantum-safe` — the refusal message says
+so and names `--trust-key` as the fix. `--no-verify` skips all of this, at any level.
+
+Supported today in all three implementations (TypeScript reference, Rust, Java); the Java port
+is library-only — it has no CLI, so `--require-signature=quantum-safe` is TS/Rust-only on the
+command line.
 
 ## 4. Watch it fail closed
 
