@@ -12,6 +12,7 @@ import {
   plan,
   terms,
   evaluateRouting,
+  computeTermDocumentFrequency,
   unitTokens,
   temporalStatus,
   selectableSuccessor,
@@ -107,6 +108,11 @@ export function trace(manifest: Manifest, task: string, options: PlanOptions = {
   const asOf = options.asOf ?? new Date().toISOString().slice(0, 10);
   const taskTerms = terms(task);
   const maxUnits = options.maxUnits ?? 5;
+  // Mirrors plan()'s rarity computation (proposal #171) — change one, change the other,
+  // same discipline as every other gate this file re-walks from planner.ts.
+  const rarity = options.rarityWeighted
+    ? { df: computeTermDocumentFrequency(manifest.units), totalUnits: manifest.units.length }
+    : undefined;
   const budget = options.budget;
   const budgetCurrency = budget?.currency ?? "USDC";
   const upstreamSpent = budget?.spent ?? 0;
@@ -163,7 +169,7 @@ export function trace(manifest: Manifest, task: string, options: PlanOptions = {
     // 2. relevance — canonical term matching and attribution come from evaluateRouting,
     // the same implementation plan() uses. The positive score is shown here; any advisory
     // demotion is then attributed to the following not_for gate (§15.11).
-    const routing = evaluateRouting(unit, taskTerms);
+    const routing = evaluateRouting(unit, taskTerms, rarity);
     score = routing.score;
     if (routing.baseScore === 0) {
       reject("relevance", "no task-relevance match");

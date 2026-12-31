@@ -296,6 +296,7 @@ planning sensibly.
 | `--as-of <date>` | ISO date for temporal evaluation (default: today, UTC) |
 | `--max-units <n>` | cap on selected units (default 5) |
 | `--strict` | fail-closed: drop non-eligible units instead of listing them |
+| `--rarity-weighted` | experimental, opt-in (proposal, [#171](https://github.com/Cantara/kcp-agent/issues/171)): weight term matches by corpus-wide rarity instead of a flat count, so a coincidental match on a common word scores less than a match on a term that appears almost nowhere else. Off by default — identical scoring to today unless set |
 | `--role <role>` | audience role the agent presents (default: `agent`) |
 | `--methods <list>` | payment methods the agent can settle, e.g. `free,x402` |
 | `--credentials <list>` | credential kinds the agent holds, e.g. `api_key,oauth2` |

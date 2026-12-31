@@ -17,6 +17,7 @@
 //   --as-of <date>        ISO date for temporal evaluation (default: today, UTC)
 //   --max-units <n>       cap on selected units (default 5)
 //   --strict              fail-closed: drop non-eligible units instead of listing them
+//   --rarity-weighted     experimental (proposal, #171): weight term matches by corpus rarity, not flat count
 //   --role <role>         audience role the agent presents (default: agent)
 //   --methods <list>      payment methods the agent can settle (default: free), e.g. free,x402
 //   --credentials <list>  credential kinds the agent holds, e.g. api_key,oauth2
@@ -92,6 +93,7 @@ function buildPlanOptions(a: Args): PlanOptions {
     asOf: a.asOf,
     maxUnits: a.maxUnits,
     strict: a.strict,
+    rarityWeighted: a.rarityWeighted,
     budget: a.budget !== undefined && !Number.isNaN(a.budget) ? { amount: a.budget, currency: a.currency } : undefined,
     contextBudget: a.contextBudget !== undefined && !Number.isNaN(a.contextBudget) ? a.contextBudget : undefined,
     capabilities: {

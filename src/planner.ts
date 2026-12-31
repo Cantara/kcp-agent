@@ -131,6 +131,15 @@ export interface PlanOptions {
   /** Fail-closed: gate any unit that is not load-eligible instead of listing it. */
   strict?: boolean;
   /**
+   * Experimental, opt-in (proposal — see #171, related to #154's weighting discussion):
+   * weight each matched term by how rare it is across the manifest's units (idf-style)
+   * instead of counting every match equally. Found via a real A/B: a coincidental match
+   * on a common word (shared by many units) currently scores the same as a match on a
+   * term that appears nowhere else, which can crowd the actually-relevant unit out of
+   * the top-K entirely. Off by default — identical scores/ordering to today when unset.
+   */
+  rarityWeighted?: boolean;
+  /**
    * Spend ceiling for pay-per-request units. Selection stays greedy by score;
    * units that would blow the ceiling are skipped with the arithmetic.
    * `spent` is what upstream manifests in a federated walk already committed —
@@ -440,16 +449,66 @@ function matchingTerms(taskTerms: string[], text: string): string[] {
 }
 
 /**
+ * Corpus-wide document frequency of every metadata term across a manifest's units — the
+ * input to rarity weighting (proposal, #171). Each unit contributes a term at most once
+ * (a term repeated across a unit's intent/triggers/id/path still counts as df=1 for that
+ * unit), over the SAME field union rarity-weighting scores against: intent, triggers, id+path.
+ * Pure and manifest-local, consistent with the planner's "no I/O" rule — no external corpus
+ * or author-side precomputation needed.
+ */
+export function computeTermDocumentFrequency(units: readonly Unit[]): Map<string, number> {
+  const df = new Map<string, number>();
+  for (const unit of units) {
+    const unitTerms = new Set<string>([
+      ...terms(unit.intent),
+      ...terms(unit.triggers.join(" ")),
+      ...terms(`${unit.id} ${unit.path}`),
+    ]);
+    for (const t of unitTerms) df.set(t, (df.get(t) ?? 0) + 1);
+  }
+  return df;
+}
+
+/**
+ * Rarity context for scoreUnit's optional idf-weighted path (proposal, #171):
+ * document frequency per term plus the unit count it was computed over.
+ */
+export interface RarityContext {
+  df: Map<string, number>;
+  totalUnits: number;
+}
+
+/**
+ * idf-style weight for one matched term: rarer terms (low df) weight higher, terms that
+ * appear in every unit floor at a small positive weight rather than hitting zero (a
+ * universally-shared term still carries the field's base signal, just discounted).
+ * `+1` smoothing on both sides avoids divide-by-zero and a log of a non-positive number.
+ */
+function idfWeight(term: string, rarity: RarityContext): number {
+  const df = rarity.df.get(term) ?? 1;
+  return Math.log((rarity.totalUnits + 1) / df + 1);
+}
+
+/**
  * Score a unit using exact Unicode tokens. An inflected or other intended variant must be
  * declared explicitly in `triggers`; arbitrary character substrings are not aliases.
+ *
+ * `rarity`, when given (opt-in via `PlanOptions.rarityWeighted`, proposal #171), replaces
+ * each field's flat `matchCount * fieldWeight` with `sum(idf(term) for term in matches) *
+ * fieldWeight` — same field-importance ordering (triggers > intent > id/path), but a
+ * coincidental match on a term shared by many units now contributes less than a match on
+ * a term that appears almost nowhere else. Omitted (the default), this is byte-for-byte
+ * the existing flat-count scoring — no behavior change unless a caller opts in.
  */
-export function scoreUnit(unit: Unit, taskTerms: string[]): ScoreResult {
+export function scoreUnit(unit: Unit, taskTerms: string[], rarity?: RarityContext): ScoreResult {
   const matches: ScoreAttribution = {
     intent: matchingTerms(taskTerms, unit.intent),
     triggers: matchingTerms(taskTerms, unit.triggers.join(" ")),
     idPath: matchingTerms(taskTerms, `${unit.id} ${unit.path}`),
   };
-  const score = matches.intent.length * 3 + matches.triggers.length * 4 + matches.idPath.length * 2;
+  const weight = (termsMatched: string[]): number =>
+    rarity ? termsMatched.reduce((sum, t) => sum + idfWeight(t, rarity), 0) : termsMatched.length;
+  const score = weight(matches.intent) * 3 + weight(matches.triggers) * 4 + weight(matches.idPath) * 2;
   const reasons: string[] = [];
   if (matches.intent.length) reasons.push(`intent matches ${matches.intent.length} term(s): ${JSON.stringify(matches.intent)}`);
   if (matches.triggers.length) reasons.push(`triggers match ${matches.triggers.length} term(s): ${JSON.stringify(matches.triggers)}`);
@@ -462,8 +521,8 @@ export function scoreUnit(unit: Unit, taskTerms: string[]): ScoreResult {
  * term attribution, demotion, and strict exclusion cannot drift. Advisory `not_for`
  * deterministically halves the score (floor, minimum 1), matching the KCP query bridge.
  */
-export function evaluateRouting(unit: Unit, taskTerms: string[]): RoutingEvaluation {
-  const positive = scoreUnit(unit, taskTerms);
+export function evaluateRouting(unit: Unit, taskTerms: string[], rarity?: RarityContext): RoutingEvaluation {
+  const positive = scoreUnit(unit, taskTerms, rarity);
   const queryTerms = [...new Set(taskTerms.map((t) => t.toLowerCase()))];
   let phrase: string | undefined;
   let matchedTerms: string[] = [];
@@ -886,6 +945,11 @@ export function plan(manifest: Manifest, task: string, options: PlanOptions = {}
   const warnings: string[] = [];
   const taskTerms = terms(task);
   if (taskTerms.length === 0) warnings.push("task produced no search terms after stopword removal");
+  // Proposal #171: computed once per plan() call, not per unit — O(units) either way,
+  // but no reason to redo the corpus-wide term scan for every unit scored against it.
+  const rarity: RarityContext | undefined = options.rarityWeighted
+    ? { df: computeTermDocumentFrequency(manifest.units), totalUnits: manifest.units.length }
+    : undefined;
 
   // Serving Endpoint Binding (§16.5 C22): the manifest's source is the final
   // post-redirect retrieval URL (set by the loading layer). If it is not in
@@ -913,7 +977,7 @@ export function plan(manifest: Manifest, task: string, options: PlanOptions = {}
 
     // score first, then apply negative routing before temporal/top-N filtering (§15.11).
     // evaluateRouting is also the trace's sole source for these decisions (#152).
-    const routing = evaluateRouting(unit, taskTerms);
+    const routing = evaluateRouting(unit, taskTerms, rarity);
     if (routing.baseScore === 0) {
       skipped.push({ id: unit.id, reason: "no task-relevance match" });
       continue;
