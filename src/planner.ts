@@ -131,6 +131,34 @@ export interface PlanOptions {
   /** Fail-closed: gate any unit that is not load-eligible instead of listing it. */
   strict?: boolean;
   /**
+   * Experimental, opt-in (proposal — see #171, related to #154's weighting discussion):
+   * weight each matched term by how rare it is across the manifest's units (idf-style)
+   * instead of counting every match equally. Found via a real A/B: a coincidental match
+   * on a common word (shared by many units) currently scores the same as a match on a
+   * term that appears nowhere else, which can crowd the actually-relevant unit out of
+   * the top-K entirely. Off by default — identical scores/ordering to today when unset.
+   */
+  rarityWeighted?: boolean;
+  /**
+   * Experimental, opt-in (proposal — see #171, Lucene's historical `minimum_should_match`
+   * + coordination factor): require a minimum fraction of distinct query terms to match
+   * before a unit is considered relevant at all (all terms for a <=2-term query, ~75% of
+   * terms otherwise), then multiply the score by matchedTerms/queryTerms. Complementary to
+   * `rarityWeighted`, not an alternative — fixes the same "mode" tie-collision from a
+   * different angle (exclusion rather than down-weighting) and composes with it cleanly.
+   * Off by default — identical scores/ordering to today when unset.
+   */
+  coordinationMatch?: boolean;
+  /**
+   * Experimental, opt-in, requires `rarityWeighted` to also be set (a follow-up to #171,
+   * NOT part of the measured #172 result — speculative, needs its own A/B before being
+   * recommended): dampens idf weight for terms that look like code identifiers
+   * (camelCase/PascalCase/snake_case) or occur in exactly one unit, aimed at the "stdio
+   * buried among technical identifiers" failure that plain rarity-weighting alone doesn't
+   * fix. Off by default.
+   */
+  vocabAware?: boolean;
+  /**
    * Spend ceiling for pay-per-request units. Selection stays greedy by score;
    * units that would blow the ceiling are skipped with the arithmetic.
    * `spent` is what upstream manifests in a federated walk already committed —
@@ -440,20 +468,167 @@ function matchingTerms(taskTerms: string[], text: string): string[] {
 }
 
 /**
+ * Corpus-wide document frequency of every metadata term across a manifest's units — the
+ * input to rarity weighting (proposal, #171). Each unit contributes a term at most once
+ * (a term repeated across a unit's intent/triggers/id/path still counts as df=1 for that
+ * unit), over the SAME field union rarity-weighting scores against: intent, triggers, id+path.
+ * Pure and manifest-local, consistent with the planner's "no I/O" rule — no external corpus
+ * or author-side precomputation needed.
+ */
+export function computeTermDocumentFrequency(units: readonly Unit[]): Map<string, number> {
+  const df = new Map<string, number>();
+  for (const unit of units) {
+    const unitTerms = new Set<string>([
+      ...terms(unit.intent),
+      ...terms(unit.triggers.join(" ")),
+      ...terms(`${unit.id} ${unit.path}`),
+    ]);
+    for (const t of unitTerms) df.set(t, (df.get(t) ?? 0) + 1);
+  }
+  return df;
+}
+
+/**
+ * A term looks like a code identifier rather than searchable vocabulary: an interior
+ * lowercase-to-uppercase transition (camelCase: `taskExecutor`, PascalCase when matched
+ * mid-token: `HttpTaskExecutor`) or an underscore (`snake_case`). MUST run on the RAW,
+ * pre-lowercase token — `terms()`/`matchingTerms()` lowercase immediately for matching
+ * purposes, which is correct for matching but destroys the one signal this needs. This
+ * deliberately does NOT catch all-lowercase technical words (`launchctl`, `launchd`) —
+ * per real research, shape heuristics alone can't; that's a known, accepted gap, not a bug.
+ */
+const IDENTIFIER_SHAPE = /[a-z][A-Z]|^[A-Z][a-z]+[A-Z]|_/;
+function isIdentifierShaped(rawToken: string): boolean {
+  return IDENTIFIER_SHAPE.test(rawToken);
+}
+
+/** Same split as `terms()`, but case-preserved — the input `isIdentifierShaped` needs. */
+function rawTerms(text: string): string[] {
+  return (text ?? "")
+    .split(/[^\p{L}\p{N}_]+/u)
+    .filter((t) => t.length > 2 && !STOPWORDS.has(t.toLowerCase()));
+}
+
+/**
+ * For each lowercased term, the fraction of units contributing it where at least one raw
+ * occurrence was identifier-shaped (proposal #171 follow-up — the "stdio" case: raw
+ * document frequency alone can't distinguish a real vocabulary word from a rare technical
+ * identifier that happens to appear in exactly one file). A term that's ALWAYS
+ * identifier-shaped wherever it occurs (near 1.0) is a code symbol; a term that's never
+ * (near 0.0) is real vocabulary. Pure, manifest-local, same inputs as df.
+ */
+export function computeIdentifierShapeFractions(units: readonly Unit[]): Map<string, number> {
+  const shapedUnitCount = new Map<string, number>();
+  const totalUnitCount = new Map<string, number>();
+  for (const unit of units) {
+    const raw = [
+      ...rawTerms(unit.intent),
+      ...rawTerms(unit.triggers.join(" ")),
+      ...rawTerms(`${unit.id} ${unit.path}`),
+    ];
+    const seen = new Set<string>();
+    const seenShaped = new Set<string>();
+    for (const tok of raw) {
+      const lower = tok.toLowerCase();
+      seen.add(lower);
+      if (isIdentifierShaped(tok)) seenShaped.add(lower);
+    }
+    for (const lower of seen) {
+      totalUnitCount.set(lower, (totalUnitCount.get(lower) ?? 0) + 1);
+      if (seenShaped.has(lower)) shapedUnitCount.set(lower, (shapedUnitCount.get(lower) ?? 0) + 1);
+    }
+  }
+  const fractions = new Map<string, number>();
+  for (const [term, total] of totalUnitCount) fractions.set(term, (shapedUnitCount.get(term) ?? 0) / total);
+  return fractions;
+}
+
+/**
+ * Rarity context for scoreUnit's optional idf-weighted path (proposal, #171):
+ * document frequency per term plus the unit count it was computed over.
+ * `identifierShapeFraction`, when present (opt-in via `PlanOptions.vocabAware`, a
+ * follow-up proposal, NOT part of the measured #172 result), DAMPENS — never excludes —
+ * the idf weight of terms that look like code identifiers most of the time they occur,
+ * plus a modest extra discount for hapax (df=1) terms, which are overwhelmingly file-
+ * local identifiers rather than searchable vocabulary. Deliberately multiplicative and
+ * bounded (never below a floor) rather than a hard filter — #171's coordination-match
+ * experiment showed a hard exclusion rule catastrophically regresses real queries; this
+ * stays a reweighting, the worst case is "no better than plain idf", never "zero results".
+ */
+export interface RarityContext {
+  df: Map<string, number>;
+  totalUnits: number;
+  identifierShapeFraction?: Map<string, number>;
+}
+
+/**
+ * idf-style weight for one matched term: rarer terms (low df) weight higher, terms that
+ * appear in every unit floor at a small positive weight rather than hitting zero (a
+ * universally-shared term still carries the field's base signal, just discounted).
+ * `+1` smoothing on both sides avoids divide-by-zero and a log of a non-positive number.
+ */
+function idfWeight(term: string, rarity: RarityContext): number {
+  const df = rarity.df.get(term) ?? 1;
+  let w = Math.log((rarity.totalUnits + 1) / df + 1);
+  if (rarity.identifierShapeFraction) {
+    const shapeFrac = rarity.identifierShapeFraction.get(term) ?? 0;
+    w *= Math.max(0.3, 1 - shapeFrac); // floor at 0.3 -- dampen, never zero out
+    if (df === 1) w *= 0.6; // hapax extra discount: almost always a file-local identifier
+  }
+  return w;
+}
+
+/**
  * Score a unit using exact Unicode tokens. An inflected or other intended variant must be
  * declared explicitly in `triggers`; arbitrary character substrings are not aliases.
+ *
+ * `rarity`, when given (opt-in via `PlanOptions.rarityWeighted`, proposal #171), replaces
+ * each field's flat `matchCount * fieldWeight` with `sum(idf(term) for term in matches) *
+ * fieldWeight` — same field-importance ordering (triggers > intent > id/path), but a
+ * coincidental match on a term shared by many units now contributes less than a match on
+ * a term that appears almost nowhere else.
+ *
+ * `coordination`, when true (opt-in via `PlanOptions.coordinationMatch`, proposal #171,
+ * Lucene's historical `minimum_should_match` + coordination factor): a unit must match a
+ * minimum fraction of the query's distinct terms to be considered relevant at ALL (every
+ * term for a <=2-term query, ~75% otherwise) — a unit matching only one of three query
+ * terms is excluded outright, not merely down-ranked — then the surviving score is scaled
+ * by matchedTerms/queryTerms. Complementary to `rarity`, not an alternative: it fixes the
+ * same single-generic-word-tie failure by exclusion rather than down-weighting, and the
+ * two compose (coordination scales whichever score — flat or rarity-weighted — it's given).
+ *
+ * Both omitted (the default): byte-for-byte the existing flat-count scoring — no behavior
+ * change unless a caller opts in.
  */
-export function scoreUnit(unit: Unit, taskTerms: string[]): ScoreResult {
+export function scoreUnit(unit: Unit, taskTerms: string[], rarity?: RarityContext, coordination?: boolean): ScoreResult {
   const matches: ScoreAttribution = {
     intent: matchingTerms(taskTerms, unit.intent),
     triggers: matchingTerms(taskTerms, unit.triggers.join(" ")),
     idPath: matchingTerms(taskTerms, `${unit.id} ${unit.path}`),
   };
-  const score = matches.intent.length * 3 + matches.triggers.length * 4 + matches.idPath.length * 2;
+  const weight = (termsMatched: string[]): number =>
+    rarity ? termsMatched.reduce((sum, t) => sum + idfWeight(t, rarity), 0) : termsMatched.length;
+  let score = weight(matches.intent) * 3 + weight(matches.triggers) * 4 + weight(matches.idPath) * 2;
   const reasons: string[] = [];
   if (matches.intent.length) reasons.push(`intent matches ${matches.intent.length} term(s): ${JSON.stringify(matches.intent)}`);
   if (matches.triggers.length) reasons.push(`triggers match ${matches.triggers.length} term(s): ${JSON.stringify(matches.triggers)}`);
   if (matches.idPath.length) reasons.push(`id/path matches ${matches.idPath.length} term(s): ${JSON.stringify(matches.idPath)}`);
+
+  if (coordination) {
+    const queryTermCount = new Set(taskTerms.map((t) => t.toLowerCase())).size;
+    if (queryTermCount > 0) {
+      const distinctMatched = new Set([...matches.intent, ...matches.triggers, ...matches.idPath]).size;
+      const minRequired = queryTermCount <= 2 ? queryTermCount : Math.ceil(queryTermCount * 0.75);
+      if (distinctMatched < minRequired) {
+        reasons.push(`coordination: ${distinctMatched}/${queryTermCount} distinct term(s) matched, below the minimum ${minRequired} — excluded`);
+        return { score: 0, reasons, matches };
+      }
+      const coordFactor = distinctMatched / queryTermCount;
+      score *= coordFactor;
+      reasons.push(`coordination factor ${coordFactor.toFixed(2)} (${distinctMatched}/${queryTermCount} distinct terms matched)`);
+    }
+  }
+
   return { score, reasons, matches };
 }
 
@@ -462,8 +637,8 @@ export function scoreUnit(unit: Unit, taskTerms: string[]): ScoreResult {
  * term attribution, demotion, and strict exclusion cannot drift. Advisory `not_for`
  * deterministically halves the score (floor, minimum 1), matching the KCP query bridge.
  */
-export function evaluateRouting(unit: Unit, taskTerms: string[]): RoutingEvaluation {
-  const positive = scoreUnit(unit, taskTerms);
+export function evaluateRouting(unit: Unit, taskTerms: string[], rarity?: RarityContext, coordination?: boolean): RoutingEvaluation {
+  const positive = scoreUnit(unit, taskTerms, rarity, coordination);
   const queryTerms = [...new Set(taskTerms.map((t) => t.toLowerCase()))];
   let phrase: string | undefined;
   let matchedTerms: string[] = [];
@@ -886,6 +1061,15 @@ export function plan(manifest: Manifest, task: string, options: PlanOptions = {}
   const warnings: string[] = [];
   const taskTerms = terms(task);
   if (taskTerms.length === 0) warnings.push("task produced no search terms after stopword removal");
+  // Proposal #171: computed once per plan() call, not per unit — O(units) either way,
+  // but no reason to redo the corpus-wide term scan for every unit scored against it.
+  const rarity: RarityContext | undefined = options.rarityWeighted
+    ? {
+        df: computeTermDocumentFrequency(manifest.units),
+        totalUnits: manifest.units.length,
+        ...(options.vocabAware ? { identifierShapeFraction: computeIdentifierShapeFractions(manifest.units) } : {}),
+      }
+    : undefined;
 
   // Serving Endpoint Binding (§16.5 C22): the manifest's source is the final
   // post-redirect retrieval URL (set by the loading layer). If it is not in
@@ -903,6 +1087,12 @@ export function plan(manifest: Manifest, task: string, options: PlanOptions = {}
 
   const selected: PlannedUnit[] = [];
   const skipped: SkippedUnit[] = [];
+  // Deterministic tie-break inputs (proposal #171/#172 follow-up) — NOT part of the
+  // public PlannedUnit shape (the JSON contract stays exactly as it was), just a sort
+  // key: more distinct matched terms, then a precision-field (id/path) hit, beats a
+  // same-score unit that only matched on one generic shared word. fzf-style ordered
+  // deterministic tie-breaks, same idea as its FuzzyMatchV2 scorer's fixed key order.
+  const tieBreakInfo = new Map<string, { totalMatched: number; idPathHit: boolean }>();
 
   for (const unit of manifest.units) {
     // audience gate
@@ -913,11 +1103,15 @@ export function plan(manifest: Manifest, task: string, options: PlanOptions = {}
 
     // score first, then apply negative routing before temporal/top-N filtering (§15.11).
     // evaluateRouting is also the trace's sole source for these decisions (#152).
-    const routing = evaluateRouting(unit, taskTerms);
+    const routing = evaluateRouting(unit, taskTerms, rarity, options.coordinationMatch);
     if (routing.baseScore === 0) {
       skipped.push({ id: unit.id, reason: "no task-relevance match" });
       continue;
     }
+    tieBreakInfo.set(unit.id, {
+      totalMatched: routing.matches.intent.length + routing.matches.triggers.length + routing.matches.idPath.length,
+      idPathHit: routing.matches.idPath.length > 0,
+    });
     if (routing.negative?.strict) {
       skipped.push({ id: unit.id, reason: routing.negative.detail });
       continue;
@@ -1099,7 +1293,13 @@ export function plan(manifest: Manifest, task: string, options: PlanOptions = {}
     });
   }
 
-  selected.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  selected.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const tb = tieBreakInfo.get(b.id), ta = tieBreakInfo.get(a.id);
+    if (tb && ta && tb.totalMatched !== ta.totalMatched) return tb.totalMatched - ta.totalMatched;
+    if (tb && ta && tb.idPathHit !== ta.idPathHit) return Number(tb.idPathHit) - Number(ta.idPathHit);
+    return a.id.localeCompare(b.id);
+  });
 
   // Greedy selection by score: take each unit if it fits the remaining budget,
   // else skip it with the arithmetic and keep walking — a cheaper lower-scored
