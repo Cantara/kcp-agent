@@ -40,6 +40,12 @@ export interface Args {
    *  less than a match on a term that appears in few units. Off by default — existing
    *  scores/conformance vectors are unaffected unless this is explicitly set. */
   rarityWeighted: boolean;
+  /** Experimental, opt-in (proposal, see #171): Lucene-style minimum-should-match +
+   *  coordination factor. Off by default. */
+  coordinationMatch: boolean;
+  /** Experimental, opt-in, requires rarityWeighted (speculative follow-up, see #171): dampens
+   *  idf weight for code-identifier-shaped or hapax terms. Off by default. */
+  vocabAware: boolean;
   role?: string;
   methods?: string[];
   credentials?: string[];
@@ -89,7 +95,7 @@ export interface Args {
 }
 
 export function parseArgs(argv: string[]): Args {
-  const a: Args = { command: argv[0] ?? "", strict: false, rarityWeighted: false, json: false, follow: false, allowPrivateHosts: false, noVerify: false, requireSignature: false, loop: false, ground: false, checkGaps: false, replay: false, trace: false, help: false, once: false, diff: false, dryRun: false, force: false, positionals: [] };
+  const a: Args = { command: argv[0] ?? "", strict: false, rarityWeighted: false, coordinationMatch: false, vocabAware: false, json: false, follow: false, allowPrivateHosts: false, noVerify: false, requireSignature: false, loop: false, ground: false, checkGaps: false, replay: false, trace: false, help: false, once: false, diff: false, dryRun: false, force: false, positionals: [] };
   const rest = argv.slice(1);
   const positionals: string[] = [];
   let explicitTask = false;
@@ -110,6 +116,8 @@ export function parseArgs(argv: string[]): Args {
       case "--max-units": a.maxUnits = Number(next()); break;
       case "--strict": a.strict = true; break;
       case "--rarity-weighted": a.rarityWeighted = true; break;
+      case "--coordination-match": a.coordinationMatch = true; break;
+      case "--vocab-aware": a.vocabAware = true; break;
       case "--role": a.role = next(); break;
       case "--methods": a.methods = (next() ?? "").split(",").map((s) => s.trim()).filter(Boolean); break;
       case "--credentials": a.credentials = (next() ?? "").split(",").map((s) => s.trim()).filter(Boolean); break;
@@ -202,6 +210,8 @@ export const OPTIONS =
   '  --max-units <n>         cap on selected units (default 5)\n' +
   '  --strict                fail-closed: drop non-eligible units instead of listing them\n' +
   '  --rarity-weighted       experimental (proposal, #171): weight term matches by corpus rarity\n' +
+  '  --coordination-match    experimental (proposal, #171): min-should-match + coordination factor\n' +
+  '  --vocab-aware           experimental, requires --rarity-weighted (speculative, #171 follow-up)\n' +
   '  --role <role>           audience role the agent presents (default: agent)\n' +
   '  --methods <list>        payment methods the agent can settle, e.g. free,x402\n' +
   '  --credentials <list>    credential kinds the agent holds, e.g. api_key,oauth2\n' +
